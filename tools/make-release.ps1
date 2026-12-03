@@ -84,6 +84,7 @@ try {
     Pop-Location
 }
 $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
-Set-Content -Encoding ascii (Join-Path $root 'dist\SHA256SUMS.txt') "$hash  $name.zip"
+# LF: `sha256sum -c` reads a CR as part of the file name
+[IO.File]::WriteAllText((Join-Path $root 'dist\SHA256SUMS.txt'), "$hash  $name.zip`n")
 "built $zip"
 "sha256 $hash"
