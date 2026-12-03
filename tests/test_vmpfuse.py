@@ -558,7 +558,8 @@ class PeelJava(unittest.TestCase):
         cls.expected = read_text(os.path.join(cls.dir, "expected.txt"))
 
     def run_jar(self, jar):
-        return run_out([JAVA, "-Dstdout.encoding=UTF-8", "-jar", jar])[1]
+        # stdout.encoding: JDK 19+; sun.stdout.encoding: JDK 8 - 18 (else the console's code page: '?' for 中)
+        return run_out([JAVA, "-Dstdout.encoding=UTF-8", "-Dsun.stdout.encoding=UTF-8", "-jar", jar])[1]
 
     def test_strings(self):
         from vmpfuse import peel
@@ -1063,7 +1064,7 @@ class PeelRealTools(unittest.TestCase):
         expected_flat = read_text(os.path.join(d, "srcf", "expected.txt"))
 
         def runs(j):
-            return (run_out([JAVA, "-Dstdout.encoding=UTF-8", "-jar", j])[1],
+            return (run_out([JAVA, "-Dstdout.encoding=UTF-8", "-Dsun.stdout.encoding=UTF-8", "-jar", j])[1],
                     run_out([JAVA, "-cp", j, "Flat"])[1])
         for name, options in self.PROGUARD.items():
             with self.subTest(name):
