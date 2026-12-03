@@ -1,5 +1,7 @@
 # vmpeel
 
+**English** · [Français](README.fr.md) · [Site](https://egkrb.github.io/vmpeel/)
+
 Devirtualization of VMProtect 3.x, by several engines behind one front end, and the tools to get at the protected
 code first (the project is called vmp-fusion inside: its commands are `vmpfuse.py` and `vmpfuse-vtil`):
 
@@ -208,6 +210,10 @@ the chains. The report (`devirt.json`) lists every attempt.
 .venv\Scripts\python.exe -I tests\test_vmpfuse.py -v       # parser, NoVmp32, dynamic engine, unpacker, peel, driver
 powershell -ExecutionPolicy Bypass -File build.ps1 -Target mog-test
 ```
+
+The CI (`.github/workflows/ci.yml`) builds `vmpfuse-vtil` x64 and x86, runs the emulator test and
+`tests/test_vmpfuse.py` on a Windows runner; the tests that need the real obfuscators (`realtools.py setup`) or
+MogVMP are skipped there.
 
 * `tests/test_vmpfuse.py`: the VMENTER parser on 3.0.9 x86 and 3.11 x86 / x64 from both builds; NoVmp32 on 3.0.9;
   vmp-devirt's six samples replayed, each expression **proven** equal to its C source by the solver; 3.11 `vmp_mba`
