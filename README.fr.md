@@ -18,6 +18,10 @@ d'abord le code protégé (le projet s'appelle vmp-fusion en interne : ses comma
 `vmpfuse.py devirt` analyse une image, lit la famille VMProtect de chaque entrée de VM et envoie chaque VM aux
 moteurs qui la traitent, en passant de l'un au suivant en cas d'échec.
 
+vmpeel fait aussi partie de [Fathom](https://github.com/EGKrb/Fathom), le débogueur basé sur x64dbg (comme son
+sous-module `vmpeel`, livré dans sa release) : `vmpeel.scan`, `vmpeel.devirt`, `vmpeel.identify` et `vmpeel.peel`
+travaillent sur le module débogué, lu en mémoire.
+
 ## Installer une release
 
 Les [releases](https://github.com/EGKrb/vmpeel/releases) contiennent `vmpeel_<version>.zip` (Windows x64) : les
@@ -37,9 +41,12 @@ Les étapes LLVM du moteur dynamique (optimiser l'IR, compiler les vérification
 LLVM 17 dans `%VMPFUSE_OPT%` / `%VMPFUSE_CLANG%`, `~\remill-deps\install\bin` ou le `PATH` ; sans eux, les
 expressions et le flot de contrôle sont quand même retrouvés.
 
-`tools\make-release.ps1 -Version <v>` construit une telle release : `vmpfuse-vtil` x64 et x86 sont recompilés
-depuis un lecteur substitué (`subst`) et sans le chemin des sources compilé dedans ; `vmpfuse-mog.exe` est pris
-dans `dist\`.
+`tools\make-release.ps1 -Version <v> -RemillDeps <superbuild>` construit une telle release : les trois moteurs
+sont recompilés depuis un lecteur substitué (`subst`), `vmpfuse-vtil` x64 et x86 sans le chemin des sources
+compilé dedans, et `vmpfuse-mog.exe` avec le superbuild remill indiqué, qui doit lui-même avoir été compilé sous
+un chemin qui ne nomme aucun utilisateur (ses chemins LLVM et remill sont compilés dedans : le `build.ps1` de
+fathom-remill lancé depuis un lecteur substitué). Le script vérifie ensuite qu'aucun exécutable ne contient le
+chemin du profil utilisateur.
 
 ## Compiler
 

@@ -17,6 +17,10 @@ code first (the project is called vmp-fusion inside: its commands are `vmpfuse.p
 `vmpfuse.py devirt` scans an image, reads the VMProtect family of each VM entry and sends each VM through the
 engines that handle it, falling back from one to the next.
 
+vmpeel is also part of [Fathom](https://github.com/EGKrb/Fathom), the x64dbg-based debugger (as its `vmpeel`
+submodule, shipped in its release): `vmpeel.scan`, `vmpeel.devirt`, `vmpeel.identify` and `vmpeel.peel` work on
+the module being debugged, read from memory.
+
 ## Installing a release
 
 The [releases](https://github.com/EGKrb/vmpeel/releases) hold `vmpeel_<version>.zip` (Windows x64): the native
@@ -35,8 +39,11 @@ The dynamic engine's LLVM steps (optimizing the IR, compiling the checks) look f
 `%VMPFUSE_OPT%` / `%VMPFUSE_CLANG%`, `~\remill-deps\install\bin` or the `PATH`; without them the expressions and
 control flow are still recovered.
 
-`tools\make-release.ps1 -Version <v>` builds such a release: `vmpfuse-vtil` x64 and x86 are built again from a
-substituted drive and without the source tree's path compiled in; `vmpfuse-mog.exe` is taken from `dist\`.
+`tools\make-release.ps1 -Version <v> -RemillDeps <superbuild>` builds such a release: the three engines are built
+again from a substituted drive, `vmpfuse-vtil` x64 and x86 without the source tree's path compiled in, and
+`vmpfuse-mog.exe` against the remill superbuild given, which should itself have been built under a path that
+names no user (its LLVM and remill paths are compiled in: fathom-remill's `build.ps1` run from a substituted
+drive). The script then checks that no executable holds the user profile's path.
 
 ## Building
 
