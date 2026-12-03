@@ -1,0 +1,231 @@
+"""`vmpfuse devirt`: every VM of an image through the engine that fits it, with automatic fallback.
+
+    vmpfuse devirt <image | .snap> [--vms rva...] [--engine auto|novmp|mog|dyn] [--chain e1,e2,...]
+                   [--args n --arg-size 4 --values ... --buffer ... --ret-size 4 --max-paths 16]   (dynamic engine)
+                   [--mog-args "--args 2 --continue ..."] [--timeout s] [--out dir] [--json report.json]
+
+1. `vmpfuse-vtil scan -json` lists the VM entries and the VMProtect family of each (the VMENTER parser).
+2. Each VM goes through a chain of engines until one succeeds:
+     VMProtect 3.0 - 3.5     novmp -> mog (x86 only) -> dyn
+     VMProtect 3.6 - 3.11    dyn -> mog (x86 only, last resort)
+     family unknown          dyn -> mog (x86 only)
+   NoVmp and MogVMP are static and handle 3.0 - 3.5; on a 3.6 - 3.11 VM NoVmp refuses the entry (its VMENTER is not
+   3.0 - 3.5) and MogVMP stops before the VMEXIT (a partial IR, reported as a failure). The dynamic engine does not
+   depend on the VM's layout but needs to know how to call the function (--args, --arg-size, --buffer ...).
+   --engine runs one engine only; --chain replaces the default chains (e.g. --chain dyn,novmp).
+3. A report (--json, default <out>\\devirt.json) gives, per VM, the family, every attempt and the result.
+
+A .snap (vmpfuse snapshot) stands for a packed program: the static engines read its dump (<name>.dump.exe), the
+dynamic engine emulates from the snapshot itself.
+"""
+
+import argparse
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+
+from . import pe as pelib
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+
+
+def find_exe(name):
+    for d in ("dist", "build", "build32", "build-mog"):
+        p = os.path.join(ROOT, d, name)
+        if os.path.isfile(p):
+            return p
+    import shutil
+    return shutil.which(name)
+
+
+def vtil_for(arch):
+    exe = find_exe("vmpfuse-vtil.exe" if arch == "x64" else "vmpfuse-vtil32.exe")
+    if not exe:
+        raise SystemExit(f"devirt: {'vmpfuse-vtil.exe' if arch == 'x64' else 'vmpfuse-vtil32.exe'} not found: "
+                         f"build it with build.ps1 -Target {arch}")
+    return exe
+
+
+def default_chain(family, arch):
+    mog = ["mog"] if arch == "x86" else []
+    if family == "3.0-3.5":
+        return ["novmp"] + mog + ["dyn"]
+    return ["dyn"] + mog
+
+
+def run_tool(cmd, timeout):
+    t0 = time.time()
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, errors="replace")
+        return p.returncode, p.stdout + p.stderr, round(time.time() - t0, 1)
+    except subprocess.TimeoutExpired:
+        return None, f"timed out after {timeout} s", round(time.time() - t0, 1)
+
+
+def attempt_novmp(a, ctx, vm):
+    js = os.path.join(ctx["out"], f"{vm['rva']:08x}.novmp.json")
+    cmd = [ctx["vtil"], "novmp", ctx["image"], "-vms", f"{vm['rva']:x}", "-out", ctx["out"], "-json", js]
+    if ctx["arch"] == "x64" and a.reduce:
+        cmd.append("-reduce")
+    code, out, secs = run_tool(cmd, a.timeout)
+    res = {"engine": "novmp", "seconds": secs}
+    try:
+        r = json.load(open(js))["vms"][0]
+        res.update(ok=r["ok"], error=r.get("error"), output=r.get("optimized"), details=js)
+    except Exception:
+        res.update(ok=False, error=(out.strip().splitlines() or ["no report"])[-1])
+    return res
+
+
+def attempt_mog(a, ctx, vm):
+    js = os.path.join(ctx["out"], f"{vm['rva']:08x}.mog.json")
+    vtil = find_exe("vmpfuse-vtil32.exe") or ctx["vtil"]
+    cmd = [vtil, "mog", ctx["image"], "-vms", f"{vm['rva']:x}", "-out", ctx["out"], "-json", js]
+    if a.timeout:
+        cmd += ["-timeout", str(a.timeout)]
+    mog_args = shlex.split(a.mog_args) if a.mog_args else ["--args", str(a.args)]
+    cmd += ["--"] + mog_args
+    code, out, secs = run_tool(cmd, (a.timeout or 0) + 60 if a.timeout else None)
+    res = {"engine": "mog", "seconds": secs}
+    try:
+        r = json.load(open(js))["vms"][0]
+        res.update(ok=r["ok"], error=r.get("error"), output=r.get("ir"), details=js)
+        if r.get("partial"):
+            res["partial"] = True
+    except Exception:
+        res.update(ok=False, error=(out.strip().splitlines() or ["no report"])[-1])
+    return res
+
+
+def attempt_dyn(a, ctx, vm):
+    from . import dyn
+    js = os.path.join(ctx["out"], f"{vm['rva']:08x}.dyn.json")
+    argv = ["dyn", a.image, "--vm", f"{vm['rva']:x}", "--args", str(a.args), "--arg-size", str(a.arg_size),
+            "--ret-size", str(a.ret_size), "--max-paths", str(a.max_paths), "--out", ctx["out"], "--json", js]
+    if a.values:
+        argv += ["--values", a.values]
+    for b in a.buffer or []:
+        argv += ["--buffer", b]
+    for b in a.symbolic_buffer or []:
+        argv += ["--symbolic-buffer", str(b)]
+    if a.start:
+        argv += ["--start", a.start]
+    t0 = time.time()
+    res = {"engine": "dyn"}
+    try:
+        dyn.main(argv)
+        r = json.load(open(js))
+        res.update(ok=r["ok"], error=r.get("error"), output=r.get("ir"), details=js,
+                   complete=r.get("complete"), expression=(r.get("expression") or "")[:300])
+        if r["ok"] and not r.get("complete"):
+            res["note"] = "exploration stopped by --max-paths: the expression covers the paths run"
+    except SystemExit as e:
+        res.update(ok=False, error=str(e))
+    except Exception as e:
+        res.update(ok=False, error=f"{type(e).__name__}: {e}")
+    res["seconds"] = round(time.time() - t0, 1)
+    return res
+
+
+ATTEMPTS = {"novmp": attempt_novmp, "mog": attempt_mog, "dyn": attempt_dyn}
+
+
+def cmd_devirt(a):
+    t0 = time.time()
+    image = a.image
+    if image.lower().endswith(".snap"):
+        image = os.path.splitext(image)[0] + ".dump.exe"
+        if not os.path.isfile(image):
+            raise SystemExit(f"devirt: {image} (the snapshot's dump) is missing")
+    pe = pelib.load(image)
+    vtil = vtil_for(pe.arch)
+    out = os.path.abspath(a.out or os.path.join(os.path.dirname(os.path.abspath(image)), "vms"))
+    os.makedirs(out, exist_ok=True)
+    ctx = {"image": image, "arch": pe.arch, "vtil": vtil, "out": out}
+
+    code, scan_out, _ = run_tool([vtil, "scan", image, "-json"], 120)
+    try:
+        scan = json.loads(scan_out[scan_out.index("{"):])
+    except Exception:
+        raise SystemExit(f"devirt: scan failed:\n{scan_out}")
+    entries = [{"rva": int(e["vmenter_rva"], 16), "site_rva": e["site_rva"], "family": e.get("family") or ""}
+               for e in scan["vm_entries"]]
+    if a.vms:
+        wanted = [int(v, 16) for v in a.vms]
+        known = {e["rva"]: e for e in entries}
+        entries = [known.get(r, {"rva": r, "site_rva": None, "family": ""}) for r in wanted]
+    if not entries:
+        print("devirt: no VM entry found")
+        return 3
+
+    print(f"devirt: {pe.arch} image, {len(entries)} VM(s)")
+    report = {"image": os.path.abspath(a.image), "arch": pe.arch, "vms": []}
+    for vm in entries:
+        if a.engine != "auto":
+            chain = [a.engine]
+        elif a.chain:
+            chain = [e for e in a.chain.split(",") if e]
+        else:
+            chain = default_chain(vm["family"], pe.arch)
+        chain = [e for e in chain if not (e == "mog" and pe.arch != "x86")]
+        print(f"\nVM {vm['rva']:#x} (VMProtect {vm['family'] or '?'}): {' -> '.join(chain)}")
+        entry = {"vmenter_rva": hex(vm["rva"]), "family": vm["family"], "chain": chain, "attempts": []}
+        for engine in chain:
+            print(f"  {engine} ...", flush=True)
+            r = ATTEMPTS[engine](a, ctx, vm)
+            entry["attempts"].append(r)
+            if r["ok"]:
+                print(f"  {engine}: ok ({r['seconds']} s) {r.get('output') or ''}")
+                entry["engine"], entry["output"] = engine, r.get("output")
+                break
+            print(f"  {engine}: failed ({r['seconds']} s): {r.get('error')}")
+        entry["ok"] = "engine" in entry
+        report["vms"].append(entry)
+
+    report["seconds"] = round(time.time() - t0, 1)
+    js = a.json or os.path.join(out, "devirt.json")
+    with open(js, "w") as f:
+        json.dump(report, f, indent=1)
+    done = sum(v["ok"] for v in report["vms"])
+    print(f"\ndevirt: {done}/{len(report['vms'])} VM(s) devirtualized, report {js}")
+    return 0 if done == len(report["vms"]) else (1 if done == 0 else 4)
+
+
+def main(argv=None):
+    from . import dyn, peel, snapshot, unpack
+    p = argparse.ArgumentParser(prog="vmpfuse", description="vmp-fusion (Python side)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    d = sub.add_parser("devirt", help="every VM through the right engine, with automatic fallback")
+    d.add_argument("image", help="the PE file, or a .snap (vmpfuse snapshot)")
+    d.add_argument("--vms", nargs="+", help="VMENTER rvas (hex); default: all the entries `scan` finds")
+    d.add_argument("--engine", default="auto", choices=("auto", "novmp", "mog", "dyn"))
+    d.add_argument("--chain", help="engines to try in order, e.g. dyn,novmp (replaces the default chains)")
+    d.add_argument("--args", type=int, default=2, help="the function's arguments (dyn, mog)")
+    d.add_argument("--arg-size", type=int, default=4, choices=(1, 2, 4, 8))
+    d.add_argument("--values")
+    d.add_argument("--buffer", action="append")
+    d.add_argument("--symbolic-buffer", action="append", type=int)
+    d.add_argument("--start", help="dyn: rva (hex) of the function to call")
+    d.add_argument("--ret-size", type=int, default=4, choices=(1, 2, 4, 8))
+    d.add_argument("--max-paths", type=int, default=16)
+    d.add_argument("--mog-args", help="MogVMP's options, quoted (default: --args <n>)")
+    d.add_argument("--reduce", action="store_true", help="novmp x64: thresh's reduction too")
+    d.add_argument("--timeout", type=int, default=1800, help="seconds per static engine run")
+    d.add_argument("--out")
+    d.add_argument("--json")
+    d.set_defaults(func=cmd_devirt)
+
+    dyn.add_parsers(sub)
+    snapshot.add_parsers(sub)
+    unpack.add_parsers(sub)
+    peel.add_parsers(sub)
+    a = p.parse_args(argv)
+    return a.func(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

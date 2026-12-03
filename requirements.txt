@@ -1,0 +1,5 @@
+unicorn>=2.1
+triton-library>=1.0.0rc4
+# only for the optional vmp-lazy-unpack engine
+pefile
+capstone

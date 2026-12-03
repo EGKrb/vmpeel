@@ -1,0 +1,10 @@
+/build/
+/build32/
+/build-mog/
+/dist/
+/.venv/
+/tests/.cache/
+/*.log
+__pycache__/
+/build-rel/
+/build32-rel/
