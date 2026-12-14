@@ -207,6 +207,9 @@ and a call that would assign a static field the program itself assigns is left a
 | 3.6 – 3.11 | `dyn` → `mog` (x86, last resort) |
 | unknown | `dyn` → `mog` (x86) |
 
+`devirt` reads the image as it is on disk. A packed program's code is not there yet, so no VM entry is found: run
+`vmpfuse.py unpack <exe> --out <name>.snap` first, then `devirt <name>.snap`. VMProtect 3.12 and later are untested.
+
 MogVMP on a 3.11 VM stops before the VMEXIT and still writes a partial IR with exit code 0; `vmpfuse-vtil mog`
 reports it as `"partial": true`, a failure, so the chain moves on. `--engine` runs one engine, `--chain` replaces
 the chains. The report (`devirt.json`) lists every attempt.

@@ -22,6 +22,8 @@ binaries (csc, a JDK, PowerShell, Node.js, the builds) skip the tests that need 
 (tests\\mog\\lifter_golden_test.cpp, build.ps1 -Target mog-test).
 """
 
+import contextlib
+import io
 import json
 import os
 import random
@@ -424,6 +426,31 @@ class Driver(unittest.TestCase):
         self.assertEqual([a["engine"] for a in vm["attempts"]], ["novmp", "dyn"])
         self.assertFalse(vm["attempts"][0]["ok"])
         self.assertEqual(vm["engine"], "dyn")
+
+
+@unittest.skipUnless(os.path.isfile(VTIL64) and os.path.isfile(VTIL32), "build.ps1 -Target x64 / x86 first")
+class NoVmEntry(unittest.TestCase):
+    """devirt on a file where the scan finds nothing says why"""
+
+    def devirt(self, image):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = driver.main(["devirt", image, "--out", os.path.join(CACHE, "noentry")])
+        self.assertEqual(code, 3)
+        self.assertIn("no VM entry found", out.getvalue())
+        return out.getvalue()
+
+    def test_packed(self):
+        for name in ("vmp_target64.vmp.exe", "vmp_target32.vmp.exe"):
+            out = self.devirt(os.path.join(DATA, "vmp311", name))
+            self.assertIn("looks packed", out)
+            self.assertIn("vmpfuse.py unpack", out)
+
+    def test_not_protected(self):
+        for name in ("vmp_target_plain.exe", "vmp_target_plain32.exe"):
+            out = self.devirt(os.path.join(DATA, "native", name))
+            self.assertNotIn("looks packed", out)
+            self.assertIn("3.0 - 3.11", out)
 
 
 # ---- peel beyond native programs ----

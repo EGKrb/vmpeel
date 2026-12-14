@@ -133,6 +133,19 @@ def attempt_dyn(a, ctx, vm):
 ATTEMPTS = {"novmp": attempt_novmp, "mog": attempt_mog, "dyn": attempt_dyn}
 
 
+def no_entry_hint(pe, image):
+    """why `scan` may have found nothing: it reads the file, where a packed program's code is not there yet"""
+    empty = [s.name for s in pe.sections if s.executable and s.rawsize == 0 and s.vsize > 0x1000]
+    if empty:
+        snap = os.path.splitext(image)[0] + ".snap"
+        return (f"  the file looks packed: no data on disk for {', '.join(empty)} (filled at run time). Unpack it first:\n"
+                f"    vmpfuse.py unpack \"{image}\" --out \"{snap}\"\n"
+                f"    vmpfuse.py devirt \"{snap}\"")
+    return ("  the scan looks for a jmp / call to `push imm32; call rel32` in another executable section (VMProtect\n"
+            "  3.0 - 3.11; later versions are untested). The program may have no virtualized function, be protected by\n"
+            "  another version or tool, or be packed: `vmpfuse.py peel identify <image>` tells what it recognizes")
+
+
 def cmd_devirt(a):
     t0 = time.time()
     image = a.image
@@ -159,6 +172,7 @@ def cmd_devirt(a):
         entries = [known.get(r, {"rva": r, "site_rva": None, "family": ""}) for r in wanted]
     if not entries:
         print("devirt: no VM entry found")
+        print(no_entry_hint(pe, image))
         return 3
 
     print(f"devirt: {pe.arch} image, {len(entries)} VM(s)")

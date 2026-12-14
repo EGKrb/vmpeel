@@ -227,6 +227,10 @@ statique que le programme affecte lui-même est laissé tel quel.
 | 3.6 – 3.11 | `dyn` → `mog` (x86, en dernier recours) |
 | inconnue | `dyn` → `mog` (x86) |
 
+`devirt` lit l'image telle qu'elle est sur le disque. Le code d'un programme compressé n'y est pas encore, donc aucune
+entrée de VM n'est trouvée : lancer d'abord `vmpfuse.py unpack <exe> --out <nom>.snap`, puis `devirt <nom>.snap`.
+VMProtect 3.12 et les versions suivantes n'ont pas été testés.
+
 MogVMP sur une VM 3.11 s'arrête avant le VMEXIT et écrit quand même une IR partielle avec le code de sortie 0 ;
 `vmpfuse-vtil mog` la rapporte comme `"partial": true`, un échec, et la chaîne passe au suivant. `--engine` lance
 un seul moteur, `--chain` remplace les chaînes. Le rapport (`devirt.json`) liste chaque tentative.
