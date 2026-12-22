@@ -1,7 +1,7 @@
 // vmp-fusion: the VTIL engines (NoVmp, thresh) in one executable.
 //
 //   vmpfuse-vtil scan   <image> [-json]          VM entries (NoVmp's discovery) and their VMProtect family
-//   vmpfuse-vtil vmenter <image> [-vms] [-json]  the layout of each VM entry, VMProtect 3.0 - 3.11 (vmenter.cpp)
+//   vmpfuse-vtil vmenter <image> [-vms] [-json]  the layout of each VM entry, VMProtect 3.0 - 3.12 (vmenter.cpp)
 //   vmpfuse-vtil novmp  <image> [options]        NoVmp: VMProtect 3.0 - 3.5 -> VTIL (x64 here, x86 in vmpfuse-vtil32)
 //   vmpfuse-vtil thresh <image> --rva <hex> ...  thresh: x64 function + its VM -> reduced VTIL      (x64 build)
 //   vmpfuse-vtil reduce <in.vtil> [--image pe]   thresh's reduction passes on any VTIL routine     (x64 build)

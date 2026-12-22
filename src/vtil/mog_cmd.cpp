@@ -14,7 +14,7 @@
 //  - one run per VM: <out>\<rva>.ll (LLVM IR) and <out>\<rva>.mog.log (MogVMP's output); default out: vms\ next to
 //    the image, as `novmp`; MogVMP runs in that directory, and with --save-intermediate-steps in <out>\<rva>.steps\;
 //  - -json <file>: the same summary as `novmp -json` ({"engine":"mog", "vms":[...]}), for the vmpfuse driver.
-// MogVMP handles VMProtect 3.0 - 3.5, x86 (PE32) only. On a 3.6 - 3.11 VM it stops before the VMEXIT yet writes a
+// MogVMP handles VMProtect 3.0 - 3.5, x86 (PE32) only. On a 3.6 - 3.12 VM it stops before the VMEXIT yet writes a
 // partially devirtualized IR and exits with 0 ("[!] Failed to recover a complete trace to VMEXIT"): such a run is
 // reported as failed with "partial":true, so that the vmpfuse driver moves on to the dynamic engine.
 //

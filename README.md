@@ -10,7 +10,7 @@ code first (the project is called vmp-fusion inside: its commands are `vmpfuse.p
 | NoVmp (`vmpfuse-vtil novmp`) | static, VTIL | 3.0 – 3.5 | x64, x86 | `.vtil` |
 | thresh (`thresh`, `reduce`) | static, VTIL passes | — | x64 | reduced `.vtil` |
 | MogVMP (`vmpfuse-vtil mog`) | static, remill / LLVM | 3.0 – 3.5 | x86 | LLVM IR |
-| dynamic engine (`vmpfuse.py dyn`) | Unicorn + Triton | 3.0 – 3.11 | x86, x64 | expression or control flow, LLVM IR |
+| dynamic engine (`vmpfuse.py dyn`) | Unicorn + Triton | 3.0 – 3.12 | x86, x64 | expression or control flow, LLVM IR |
 | unpacker (`vmpfuse.py unpack`) | emulated Windows loader | any | x86, x64 | snapshot, unpacked PE with its imports |
 | peel (`vmpfuse.py peel`, `vmpfuse-vtil peel`) | identify / unpack / auto | any | native, .NET, Java, Python, scripts | layers, evidence, clean files |
 
@@ -61,7 +61,7 @@ whose `opt` and `clang` the dynamic engine also uses (`%VMPFUSE_OPT%`, `%VMPFUSE
 ## Commands
 
 ```text
-vmpfuse-vtil scan    <image> [-json]                 VM entries and their family (3.0-3.5 / 3.6-3.11)
+vmpfuse-vtil scan    <image> [-json]                 VM entries and their family (3.0-3.5 / 3.6-3.12)
 vmpfuse-vtil vmenter <image> [-vms rva...] [-json]   the layout of each VM entry (any 3.x, x86 or x64, either build)
 vmpfuse-vtil novmp   <image> [...]                   NoVmp (3.6+ entries are refused with their family)
 vmpfuse-vtil mog     <image> [...] -- <MogVMP opts>  MogVMP (x86); a partial IR is reported as a failure
@@ -77,7 +77,7 @@ python vmpfuse.py peel     identify|unpack|auto <file>                 packers, 
 python vmpfuse.py replay   <trace>... --symsize 4                      the symbolic half on vmp-devirt traces
 ```
 
-## The VMENTER parser (VMProtect 3.0 – 3.11)
+## The VMENTER parser (VMProtect 3.0 – 3.12)
 
 `src/vtil/vmenter.cpp` interprets the VM entry abstractly from its `push imm32` to the dispatch, following
 `jmp` / `call rel32`. Registers and stack slots hold an unknown value, an original register, a constant, an offset
@@ -86,13 +86,16 @@ shapes, so it reads both families:
 
 * **3.0 – 3.5**: the context is a run of `push r` / `pushf`, the relocation delta is pushed last, the next handler
   is computed with the rolling key;
-* **3.6 – 3.11**: part of the context is stored with `mov [rsp + off], r` over the slots of the encrypted VIP
+* **3.6 – 3.12**: part of the context is stored with `mov [rsp + off], r` over the slots of the encrypted VIP
   and the return address (`r12` and `rbp` in the x64 samples), the bytecode is fetched one byte at a time and the
   handler comes from a table of 32-bit offsets (`lea r, [table]`).
 
 It reports the context (`VSP + offset → register / flags / reloc`), VSP, VIP and its direction, the decrypted
-bytecode start, the handler table and the first handler, and the family (`table` dispatch = 3.6 – 3.11).
-`scan` gives the family of each entry, `novmp` refuses a 3.6 – 3.11 entry instead of failing deep in its lifter.
+bytecode start, the handler table and the first handler, and the family (`table` dispatch = 3.6 – 3.12).
+`scan` gives the family of each entry, `novmp` refuses a 3.6 – 3.12 entry instead of failing deep in its lifter.
+Because the parser reads the entry by meaning rather than by a per-build signature, a newer table-dispatch build is
+read by the same path; the upper bound in the family label (`3.6-3.12`, in `src/vtil/vmenter.hpp`) is what the tool
+claims to recognize, not a shape it matches against.
 
 ## NoVmp on x86
 
@@ -204,11 +207,12 @@ and a call that would assign a static field the program itself assigns is left a
 | Family | Chain |
 |---|---|
 | 3.0 – 3.5 | `novmp` → `mog` (x86) → `dyn` |
-| 3.6 – 3.11 | `dyn` → `mog` (x86, last resort) |
+| 3.6 – 3.12 | `dyn` → `mog` (x86, last resort) |
 | unknown | `dyn` → `mog` (x86) |
 
 `devirt` reads the image as it is on disk. A packed program's code is not there yet, so no VM entry is found: run
-`vmpfuse.py unpack <exe> --out <name>.snap` first, then `devirt <name>.snap`. VMProtect 3.12 and later are untested.
+`vmpfuse.py unpack <exe> --out <name>.snap` first, then `devirt <name>.snap`. VMProtect 3.12 is covered: it is the
+same table-dispatch VM as 3.6 – 3.11 (`tests/data/vmp312/`, below). VMProtect 3.13 and later are untested.
 
 MogVMP on a 3.11 VM stops before the VMEXIT and still writes a partial IR with exit code 0; `vmpfuse-vtil mog`
 reports it as `"partial": true`, a failure, so the chain moves on. `--engine` runs one engine, `--chain` replaces
@@ -230,7 +234,8 @@ MogVMP are skipped there.
   proven equal to `x + y` (x64, x86); `vmp_sum` rebuilt and its IR compiled and run against `n (n - 1) / 2 * k` up
   to n = 123457 (x64, and x86 with its 64-bit result); `vmp_check` rebuilt from 3 runs and its IR run on 22,000
   serials against the C source; the unpacker on the toy packer of `tests/tools/xorpack.py` (entry point and code
-  byte for byte, x64 and x86) and on VMProtect 3.11 (every import recovered); a native snapshot; the driver;
+  byte for byte, x64 and x86) and on VMProtect 3.11 (every import recovered); VMProtect 3.12 (x64, x86: unpacked,
+  scanned as `3.6-3.12`, `vmp_mba` devirtualized to `x + y`); a native snapshot; the driver;
   peel - every rewritten assembly, jar and script run and compared with the original:
   * with the real tools, built from their sources by `tests/tools/realtools.py setup --obfuscar <src>
     --pyinstaller <src> --python <a Python with PyInstaller's dependencies> --confuserex <src> --jsobfuscator <src>
@@ -260,6 +265,8 @@ MogVMP are skipped there.
 
 Test data: `tests/data/vmp311/` is `vmp_target.c` protected with the VMProtect 3.11 demo (x86, x64; the demo's
 programs only run on the machine that protected them, emulation is unaffected), and its unpacked dumps;
+`tests/data/vmp312/` is the same source protected with the VMProtect 3.12 demo (Ultimate 3.12.0 build 2903), rebuilt
+by `tests/protect_vmp_target.ps1`; it unpacks, scans as `3.6-3.12`, and devirtualizes `vmp_mba` to `x + y` the same;
 `tests/data/native/` is the same source built without VMProtect (`tests/native/build_plain.cmd`). The programs of
 `tests/tools/` stand in for the packers and obfuscators that are not on this machine (UPX, Java obfuscators that
 encrypt strings or flatten control flow): each builds its samples the way the

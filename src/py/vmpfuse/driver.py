@@ -7,9 +7,9 @@
 1. `vmpfuse-vtil scan -json` lists the VM entries and the VMProtect family of each (the VMENTER parser).
 2. Each VM goes through a chain of engines until one succeeds:
      VMProtect 3.0 - 3.5     novmp -> mog (x86 only) -> dyn
-     VMProtect 3.6 - 3.11    dyn -> mog (x86 only, last resort)
+     VMProtect 3.6 - 3.12    dyn -> mog (x86 only, last resort)
      family unknown          dyn -> mog (x86 only)
-   NoVmp and MogVMP are static and handle 3.0 - 3.5; on a 3.6 - 3.11 VM NoVmp refuses the entry (its VMENTER is not
+   NoVmp and MogVMP are static and handle 3.0 - 3.5; on a 3.6 - 3.12 VM NoVmp refuses the entry (its VMENTER is not
    3.0 - 3.5) and MogVMP stops before the VMEXIT (a partial IR, reported as a failure). The dynamic engine does not
    depend on the VM's layout but needs to know how to call the function (--args, --arg-size, --buffer ...).
    --engine runs one engine only; --chain replaces the default chains (e.g. --chain dyn,novmp).
@@ -142,7 +142,7 @@ def no_entry_hint(pe, image):
                 f"    vmpfuse.py unpack \"{image}\" --out \"{snap}\"\n"
                 f"    vmpfuse.py devirt \"{snap}\"")
     return ("  the scan looks for a jmp / call to `push imm32; call rel32` in another executable section (VMProtect\n"
-            "  3.0 - 3.11; later versions are untested). The program may have no virtualized function, be protected by\n"
+            "  3.0 - 3.12; later versions are untested). The program may have no virtualized function, be protected by\n"
             "  another version or tool, or be packed: `vmpfuse.py peel identify <image>` tells what it recognizes")
 
 

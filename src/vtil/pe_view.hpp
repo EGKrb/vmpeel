@@ -136,7 +136,7 @@ namespace vmpfuse
 	};
 
 	// One VM entry found by NoVmp's discovery: a `jmp rel32` (mid-routine) or `call rel32` whose target, in another
-	// executable section, starts with `push imm32; call rel32` (VMProtect 3.0 - 3.5's VMENTER stub).
+	// executable section, starts with `push imm32; call rel32` (the VMProtect VMENTER stub, the same 3.0 - 3.12).
 	struct vm_entry
 	{
 		uint32_t site_rva = 0;    // the jmp / call in the protected code

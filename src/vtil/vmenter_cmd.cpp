@@ -1,4 +1,4 @@
-// vmp-fusion `vmenter`: the layout of each VM entry, for VMProtect 3.0 - 3.11 (vmenter.cpp).
+// vmp-fusion `vmenter`: the layout of each VM entry, for VMProtect 3.0 - 3.12 (vmenter.cpp).
 //
 //   vmpfuse-vtil vmenter <image> [-vms rva...] [-json]
 //

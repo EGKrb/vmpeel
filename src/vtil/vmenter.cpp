@@ -1,4 +1,4 @@
-// vmp-fusion: the VMENTER parser for VMProtect 3.0 - 3.11, x86 and x64 (see vmenter.hpp).
+// vmp-fusion: the VMENTER parser for VMProtect 3.0 - 3.12, x86 and x64 (see vmenter.hpp).
 #include "vmenter.hpp"
 
 #include <capstone/capstone.h>
@@ -325,7 +325,11 @@ namespace vmpfuse
 		val vip_enc_val, retaddr_val;
 		bool first = true;
 
-		for ( unsigned step = 0; step < 20000 && !target; step++ )
+		// The entry is a single straight run (jumps and calls are followed) from PUSH imm32 to the dispatch, so the
+		// instruction count bounds the walk. Later VMProtect builds interleave more junk between the real steps; the
+		// ceiling is generous so a heavier 3.6 - 3.12 entry still reaches its dispatch rather than being abandoned.
+		constexpr unsigned max_entry_insns = 60000;
+		for ( unsigned step = 0; step < max_entry_insns && !target; step++ )
 		{
 			const uint8_t* code = pe.ptr( uint32_t( va - pe.image_base ), 1 );
 			if ( !code ) { info.error = "the entry leaves the image at " + hexs( va ); break; }
@@ -486,7 +490,7 @@ namespace vmpfuse
 		cs_free( ins, 1 );
 		cs_close( &cs );
 		if ( !info.error.empty() ) return info;
-		if ( !target ) { info.error = "no dispatch within 20000 instructions"; return info; }
+		if ( !target ) { info.error = "no dispatch within " + std::to_string( max_entry_insns ) + " instructions"; return info; }
 
 		auto reg_name = [ & ] ( int i ) -> std::string { return pe.pe64 ? names64[ i ] : names32[ i ]; };
 		info.context_stores = m.context_stores;
@@ -525,7 +529,7 @@ namespace vmpfuse
 			if ( auto* s = pe.section_of( uint32_t( target->v - pe.image_base ) ) ) info.first_handler_section = s->name;
 		}
 		info.dispatch = m.table ? "table" : "computed";
-		if ( info.first_handler ) info.family = m.table ? "3.6-3.11" : "3.0-3.5";
+		if ( info.first_handler ) info.family = m.table ? vm_family_table : vm_family_computed;
 
 		// The context: every slot from VSP up to the entry RSP
 		if ( vsp >= 0 )

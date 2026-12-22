@@ -9,8 +9,8 @@
 //  - -json <file>: a summary of every VM (status, error, statistics, files) for the vmpfuse driver;
 //  - -reduce (x64): thresh's reduction passes on each optimized routine, saved as <rva>.reduced.vtil;
 //  - no `pause` at the end (the driver runs it unattended);
-//  - each VM entry goes through the VMENTER parser first (vmenter.cpp): a VMProtect 3.6 - 3.11 VM is not given to
-//    NoVmp's lifter (3.0 - 3.5 only) but reported with "family":"3.6-3.11", which the vmpfuse driver sends to the
+//  - each VM entry goes through the VMENTER parser first (vmenter.cpp): a VMProtect 3.6 - 3.12 VM is not given to
+//    NoVmp's lifter (3.0 - 3.5 only) but reported with "family":"3.6-3.12", which the vmpfuse driver sends to the
 //    dynamic engine.
 //
 // This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
@@ -214,8 +214,8 @@ namespace vmpfuse
 			{
 				vmenter_info vi = parse_vmenter_any( pe_view( desc->raw ), vr->jmp_rva );
 				res.family = vi.family;
-				if ( vi.family == "3.6-3.11" )
-					throw std::runtime_error( "VMProtect 3.6 - 3.11 VM (table dispatch, handler table at " +
+				if ( vi.family == vm_family_table )
+					throw std::runtime_error( "VMProtect 3.6 - 3.12 VM (table dispatch, handler table at " +
 											  hex( vi.handler_table.value_or( 0 ) ) + "): NoVmp lifts 3.0 - 3.5; "
 											  "use the dynamic engine (vmpfuse.py devirt --engine dyn)" );
 			}

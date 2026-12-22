@@ -1,8 +1,8 @@
-// vmp-fusion: the VMENTER parser for every VMProtect 3.x VM (3.0 - 3.5 and 3.6 - 3.11), x86 and x64.
+// vmp-fusion: the VMENTER parser for every VMProtect 3.x VM (3.0 - 3.5 and 3.6 - 3.12), x86 and x64.
 //
 // NoVmp's parse_vmenter (subroutines.cpp) reads a VMProtect 3.0 - 3.5 entry by its shape: a clean run of PUSH r /
 // PUSHF ended by the relocation load, then MOV r, imm self-references and a rolling-key dispatch. From 3.6 on the
-// entry is different (README.md, "VMProtect 3.6 - 3.11"): part of the context is stored with MOV [RSP + off], r over
+// entry is different (README.md, "VMProtect 3.6 - 3.12"): part of the context is stored with MOV [RSP + off], r over
 // the slots of the pushed VIP and return address, the relocation delta may be stored the same way, the bytecode is
 // fetched one byte at a time and the handler comes from a table of 32-bit offsets (LEA r, [table]).
 //
@@ -15,7 +15,7 @@
 //   - the context: what each slot between VSP and the entry RSP holds (register, flags, relocation delta);
 //   - VSP (the register left pointing at the context), VIP (the base of the bytecode fetch) and its direction;
 //   - the decrypted bytecode start, the handler table (3.6+) and the first handler, all concrete;
-//   - the family: "3.6-3.11" when the dispatch goes through a table, "3.0-3.5" otherwise.
+//   - the family: vm_family_table when the dispatch goes through a table, vm_family_computed otherwise.
 // It reads the image as a file: give it the unpacked image when the protection packed the VM sections.
 #pragma once
 #include "pe_view.hpp"
@@ -26,6 +26,14 @@
 
 namespace vmpfuse
 {
+	// The family label the parser assigns, by dispatch style rather than by any per-build signature. The upper band
+	// is the table-dispatch generation of the VM (3.6 onward); 3.12 is the latest release it is claimed to recognize.
+	// Bump the upper bound here when a newer build is added, so scan / novmp / the driver stay in step. The dynamic
+	// engine does not read this label: it does not depend on the VM's layout, which is why a new table-dispatch build
+	// is handled without a parser change (README.md, "The VMENTER parser").
+	inline constexpr const char* vm_family_table    = "3.6-3.12"; // dispatch through a handler table (3.6+)
+	inline constexpr const char* vm_family_computed = "3.0-3.5";  // rolling-key computed dispatch (3.0 - 3.5)
+
 	struct vmenter_slot
 	{
 		int32_t offset = 0;   // from VSP, in bytes
@@ -36,7 +44,7 @@ namespace vmpfuse
 	{
 		bool ok = false;           // the dispatch was reached with VSP, VIP and the first handler known
 		std::string error;
-		std::string family;        // "3.0-3.5", "3.6-3.11" or "" (unknown)
+		std::string family;        // vm_family_computed, vm_family_table or "" (unknown)
 		std::string dispatch;      // "table" (3.6+) or "computed" (3.0 - 3.5: rolling key, offset added to a register)
 		uint32_t vmenter_rva = 0;
 		uint32_t vip_encrypted = 0;

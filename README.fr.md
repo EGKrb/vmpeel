@@ -11,7 +11,7 @@ d'abord le code protégé (le projet s'appelle vmp-fusion en interne : ses comma
 | NoVmp (`vmpfuse-vtil novmp`) | statique, VTIL | 3.0 – 3.5 | x64, x86 | `.vtil` |
 | thresh (`thresh`, `reduce`) | statique, passes VTIL | — | x64 | `.vtil` réduit |
 | MogVMP (`vmpfuse-vtil mog`) | statique, remill / LLVM | 3.0 – 3.5 | x86 | IR LLVM |
-| moteur dynamique (`vmpfuse.py dyn`) | Unicorn + Triton | 3.0 – 3.11 | x86, x64 | expression ou flot de contrôle, IR LLVM |
+| moteur dynamique (`vmpfuse.py dyn`) | Unicorn + Triton | 3.0 – 3.12 | x86, x64 | expression ou flot de contrôle, IR LLVM |
 | dépaqueteur (`vmpfuse.py unpack`) | chargeur Windows émulé | tous | x86, x64 | instantané, PE dépaqueté avec ses imports |
 | peel (`vmpfuse.py peel`, `vmpfuse-vtil peel`) | identify / unpack / auto | tous | natif, .NET, Java, Python, scripts | couches, indices, fichiers nettoyés |
 
@@ -65,7 +65,7 @@ optionnel).
 ## Commandes
 
 ```text
-vmpfuse-vtil scan    <image> [-json]                 entrées de VM et leur famille (3.0-3.5 / 3.6-3.11)
+vmpfuse-vtil scan    <image> [-json]                 entrées de VM et leur famille (3.0-3.5 / 3.6-3.12)
 vmpfuse-vtil vmenter <image> [-vms rva...] [-json]   la structure de chaque entrée de VM (tout 3.x, x86 ou x64, avec l'un ou l'autre build)
 vmpfuse-vtil novmp   <image> [...]                   NoVmp (les entrées 3.6+ sont refusées avec leur famille)
 vmpfuse-vtil mog     <image> [...] -- <options MogVMP>  MogVMP (x86) ; une IR partielle compte comme un échec
@@ -81,7 +81,7 @@ python vmpfuse.py peel     identify|unpack|auto <fichier>              packers, 
 python vmpfuse.py replay   <trace>... --symsize 4                      la moitié symbolique sur les traces de vmp-devirt
 ```
 
-## L'analyseur de VMENTER (VMProtect 3.0 – 3.11)
+## L'analyseur de VMENTER (VMProtect 3.0 – 3.12)
 
 `src/vtil/vmenter.cpp` interprète l'entrée de VM de façon abstraite, de son `push imm32` jusqu'au répartiteur, en
 suivant les `jmp` / `call rel32`. Registres et emplacements de pile contiennent une valeur inconnue, un registre
@@ -91,14 +91,16 @@ familles :
 
 * **3.0 – 3.5** : le contexte est une suite de `push r` / `pushf`, le delta de relocalisation est poussé en
   dernier, le handler suivant est calculé avec la clé roulante ;
-* **3.6 – 3.11** : une partie du contexte est stockée par `mov [rsp + off], r` par-dessus les emplacements du VIP
+* **3.6 – 3.12** : une partie du contexte est stockée par `mov [rsp + off], r` par-dessus les emplacements du VIP
   chiffré et de l'adresse de retour (`r12` et `rbp` dans les échantillons x64), le bytecode est lu octet par octet
   et le handler vient d'une table de décalages 32 bits (`lea r, [table]`).
 
 Il rapporte le contexte (`VSP + décalage → registre / flags / reloc`), VSP, VIP et son sens, le début du bytecode
-déchiffré, la table des handlers et le premier handler, et la famille (répartition par `table` = 3.6 – 3.11).
-`scan` donne la famille de chaque entrée ; `novmp` refuse une entrée 3.6 – 3.11 au lieu d'échouer au fond de son
-lifter.
+déchiffré, la table des handlers et le premier handler, et la famille (répartition par `table` = 3.6 – 3.12).
+`scan` donne la famille de chaque entrée ; `novmp` refuse une entrée 3.6 – 3.12 au lieu d'échouer au fond de son
+lifter. Comme l'analyseur lit l'entrée par son sens et non par une signature propre à un build, un build plus récent
+à répartition par table est lu par le même chemin ; la borne haute de l'étiquette de famille (`3.6-3.12`, dans
+`src/vtil/vmenter.hpp`) est ce que l'outil revendique reconnaître, pas une forme qu'il met en correspondance.
 
 ## NoVmp en x86
 
@@ -224,12 +226,13 @@ statique que le programme affecte lui-même est laissé tel quel.
 | Famille | Chaîne |
 |---|---|
 | 3.0 – 3.5 | `novmp` → `mog` (x86) → `dyn` |
-| 3.6 – 3.11 | `dyn` → `mog` (x86, en dernier recours) |
+| 3.6 – 3.12 | `dyn` → `mog` (x86, en dernier recours) |
 | inconnue | `dyn` → `mog` (x86) |
 
 `devirt` lit l'image telle qu'elle est sur le disque. Le code d'un programme compressé n'y est pas encore, donc aucune
 entrée de VM n'est trouvée : lancer d'abord `vmpfuse.py unpack <exe> --out <nom>.snap`, puis `devirt <nom>.snap`.
-VMProtect 3.12 et les versions suivantes n'ont pas été testés.
+VMProtect 3.12 est couvert : c'est la même VM à répartition par table que 3.6 – 3.11 (`tests/data/vmp312/`,
+ci-dessous). VMProtect 3.13 et les versions suivantes n'ont pas été testés.
 
 MogVMP sur une VM 3.11 s'arrête avant le VMEXIT et écrit quand même une IR partielle avec le code de sortie 0 ;
 `vmpfuse-vtil mog` la rapporte comme `"partial": true`, un échec, et la chaîne passe au suivant. `--engine` lance
@@ -246,13 +249,14 @@ La CI (`.github/workflows/ci.yml`) compile `vmpfuse-vtil` x64 et x86, lance le t
 `tests/test_vmpfuse.py` sur un runner Windows ; les tests qui demandent les vrais obfuscateurs
 (`realtools.py setup`) ou MogVMP y sont sautés.
 
-* `tests/test_vmpfuse.py` : l'analyseur de VMENTER sur 3.0.9 x86 et 3.11 x86 / x64 avec les deux builds ; NoVmp32
-  sur 3.0.9 ; les six échantillons de vmp-devirt rejoués, chaque expression **prouvée** égale à sa source C par le
-  solveur ; `vmp_mba` 3.11 prouvée égale à `x + y` (x64, x86) ; `vmp_sum` reconstruite et son IR compilée et
+* `tests/test_vmpfuse.py` : l'analyseur de VMENTER sur 3.0.9 x86 et 3.11 et 3.12 x86 / x64 avec les deux builds ;
+  NoVmp32 sur 3.0.9 ; les six échantillons de vmp-devirt rejoués, chaque expression **prouvée** égale à sa source C
+  par le solveur ; `vmp_mba` prouvée égale à `x + y` (x64, x86) en 3.11 et en 3.12 ; `vmp_sum` reconstruite et son IR compilée et
   exécutée contre `n (n - 1) / 2 * k` jusqu'à n = 123457 (x64, et x86 avec son résultat 64 bits) ; `vmp_check`
   reconstruite à partir de 3 exécutions et son IR exécutée sur 22 000 numéros de série contre la source C ; le
   dépaqueteur sur le packer jouet de `tests/tools/xorpack.py` (point d'entrée et code à l'octet près, x64 et x86)
-  et sur VMProtect 3.11 (chaque import retrouvé) ; un instantané natif ; le pilote ; peel — chaque assembly, jar et
+  et sur VMProtect 3.11 (chaque import retrouvé) ; VMProtect 3.12 (x64, x86 : dépaqueté, scanné en `3.6-3.12`,
+  `vmp_mba` dévirtualisée en `x + y`) ; un instantané natif ; le pilote ; peel — chaque assembly, jar et
   script réécrit exécuté et comparé à l'original :
   * avec les vrais outils, compilés depuis leurs sources par `tests/tools/realtools.py setup --obfuscar <src>
     --pyinstaller <src> --python <un Python avec les dépendances de PyInstaller> --confuserex <src>
@@ -284,7 +288,9 @@ La CI (`.github/workflows/ci.yml`) compile `vmpfuse-vtil` x64 et x86, lance le t
 
 Données de test : `tests/data/vmp311/` est `vmp_target.c` protégé avec la démo de VMProtect 3.11 (x86, x64 ; les
 programmes de la démo ne tournent que sur la machine qui les a protégés, l'émulation n'en est pas affectée), avec
-ses dumps dépaquetés ; `tests/data/native/` est la même source compilée sans VMProtect
+ses dumps dépaquetés ; `tests/data/vmp312/` est la même source protégée avec la démo de VMProtect 3.12 (Ultimate
+3.12.0 build 2903), reconstruite par `tests/protect_vmp_target.ps1` ; elle se dépaquète, se scanne en `3.6-3.12`
+et dévirtualise `vmp_mba` en `x + y` à l'identique ; `tests/data/native/` est la même source compilée sans VMProtect
 (`tests/native/build_plain.cmd`). Les programmes de `tests/tools/` remplacent les packers et obfuscateurs qui ne
 sont pas sur la machine (UPX, obfuscateurs Java qui chiffrent les chaînes ou aplatissent le flot de contrôle) :
 chacun construit ses échantillons comme les vrais les disposent, et les tests les construisent dans

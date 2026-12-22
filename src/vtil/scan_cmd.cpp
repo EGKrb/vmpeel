@@ -7,9 +7,9 @@
 //   NoVmp  -vms <vmenter_rva>        MogVMP --vmenter <mog_vmenter_va>: the jmp to the VMENTER (site), or the
 //                                    VMENTER itself for a call site (`vmpfuse-vtil mog` picks it, see mog_cmd.cpp)
 //   thresh --rva <function begin, from .pdata, else the site>
-// and the VMProtect family of the entry ("3.0-3.5" / "3.6-3.11", from the VMENTER parser, vmenter.cpp): the
-// vmpfuse driver sends 3.6 - 3.11 VMs to the dynamic engine, NoVmp and MogVMP handling 3.0 - 3.5 only.
-// The discovery pattern (push imm32; call rel32) is the same from 3.0 to 3.11.
+// and the VMProtect family of the entry ("3.0-3.5" / "3.6-3.12", from the VMENTER parser, vmenter.cpp): the
+// vmpfuse driver sends 3.6 - 3.12 VMs to the dynamic engine, NoVmp and MogVMP handling 3.0 - 3.5 only.
+// The discovery pattern (push imm32; call rel32) is the same from 3.0 to 3.12.
 #include "pe_view.hpp"
 #include "vmenter.hpp"
 

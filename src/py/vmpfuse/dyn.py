@@ -5,7 +5,7 @@
                 [--max-paths 16] [--max-steps n] [--stdcall name=bytes,...] [--out dir] [--json file] [--trace]
     vmpfuse replay <trace> [<trace>...] --symsize 1|2|4|8 [--args 2] [--json file] [--out dir]
 
-The engine does not depend on how the VM is built, which is why it takes the VMProtect 3.6 - 3.11 VMs the static
+The engine does not depend on how the VM is built, which is why it takes the VMProtect 3.6 - 3.12 VMs the static
 engines do not (and any 3.x VM): it executes the function, records each VM handler as the dispatches reach it, and
 turns the run into the expression of the return value in terms of the arguments. When that expression depends on a
 virtual branch (symbolic.py finds them), the solver gives inputs for the other side; up to --max-paths paths are run

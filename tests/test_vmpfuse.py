@@ -3,18 +3,18 @@
     .venv\\Scripts\\python.exe -I tests\\test_vmpfuse.py [-v] [-k pattern]
 
 What they establish:
-  - the VMENTER parser (vmpfuse-vtil vmenter) on VMProtect 3.0.9 x86 and 3.11 x86 / x64, from both builds; NoVmp32
-    lifting and optimizing 3.0.9 x86; `scan` / `novmp` report the family, NoVmp refuses a 3.6 - 3.11 entry;
+  - the VMENTER parser (vmpfuse-vtil vmenter) on VMProtect 3.0.9 x86 and 3.11 and 3.12 x86 / x64, from both builds;
+    NoVmp32 lifting and optimizing 3.0.9 x86; `scan` / `novmp` report the family, NoVmp refuses a 3.6 - 3.12 entry;
   - the symbolic half on vmp-devirt's six samples (Pin traces): the merged expression is PROVEN equal to the C
     source's function by the solver, branches included (found by the engine, not given);
-  - the dynamic engine on VMProtect 3.11, x64 and x86, from emulated snapshots: vmp_mba proven equal to x + y;
-    vmp_sum and vmp_check rebuilt as control flow, their LLVM IR compiled and run against the C source;
+  - the dynamic engine on VMProtect 3.11 and 3.12, x64 and x86, from emulated snapshots: vmp_mba proven equal to
+    x + y; on 3.11 vmp_sum and vmp_check rebuilt as control flow, their LLVM IR compiled and run against the C source;
   - the unpacker: a toy packer's original entry point and code byte for byte; VMProtect 3.11 unpacked with every
     import of the program recovered;
   - peel: native layers down to VMProtect's VMs; .NET (renaming, string decryption, Costura), Java (string
     decryption, jar in an exe), scripts (every layer down to the payload, the peeled layers running the same),
     a PyInstaller-format archive, a zip;
-  - the driver's fallback: a 3.6 - 3.11 VM goes to the dynamic engine.
+  - the driver's fallback: a 3.6 - 3.12 VM goes to the dynamic engine.
 
 The samples of tests/tools (xorpack, netgarble, netstrings, javastrings, scriptobf, pyfreeze) stand in for the
 packers and obfuscators that could not be installed here; they are built into tests\\.cache. Missing tools or
@@ -50,6 +50,14 @@ U32 = os.path.join(DATA, "vmp311", "vmp_target32.vmp_unpacked.exe")
 # the VM entries of vmp_target (tests/data/vmp311/vmp_target.c): vmp_check, vmp_mba, vmp_sum
 VMS64 = {"check": 0x16EDB5, "mba": 0x31D4D, "sum": 0x27CF0}
 VMS32 = {"check": 0xB423B, "mba": 0x2AFDB, "sum": 0x96DE5}
+# the same source protected with the VMProtect 3.12 demo (tests/protect_vmp_target.ps1): the 3.6 - 3.12 VM is one
+# table-dispatch generation, so scan / vmenter read it the same and label it 3.6-3.12
+T64_312 = os.path.join(DATA, "vmp312", "vmp_target64.vmp.exe")
+T32_312 = os.path.join(DATA, "vmp312", "vmp_target32.vmp.exe")
+U64_312 = os.path.join(DATA, "vmp312", "vmp_target64.vmp_unpacked.exe")
+U32_312 = os.path.join(DATA, "vmp312", "vmp_target32.vmp_unpacked.exe")
+VMS64_312 = {"check": 0x1533E8, "mba": 0x1717E3, "sum": 0x1AAFED}
+VMS32_312 = {"check": 0xC05C3, "mba": 0xCA748, "sum": 0xCA73E}
 
 
 def run_json(cmd):
@@ -67,8 +75,9 @@ def proven_equal(ctx, ast, a, b):
 
 @unittest.skipUnless(os.path.isfile(VTIL64) and os.path.isfile(VTIL32), "build.ps1 -Target x64 / x86 first")
 class VmenterParser(unittest.TestCase):
-    def check_311(self, image, vms, arch):
-        for vtil in (VTIL64, VTIL32):  # either build reads either architecture
+    def check_table_vm(self, image, vms, arch, vsp_vip, missing_empty=True):
+        """a 3.6 - 3.12 table-dispatch VM, read the same by either build (either build reads either architecture)"""
+        for vtil in (VTIL64, VTIL32):
             r = run_json([vtil, "vmenter", image, "-json"])
             self.assertEqual(r["arch"], arch)
             entries = {int(v["vmenter_rva"], 16): v for v in r["vmenters"]}
@@ -76,26 +85,33 @@ class VmenterParser(unittest.TestCase):
             tables = set()
             for v in entries.values():
                 self.assertTrue(v["ok"], v)
-                self.assertEqual(v["family"], "3.6-3.11")
+                self.assertEqual(v["family"], "3.6-3.12")
                 self.assertEqual(v["dispatch"], "table")
-                self.assertEqual(v["missing"], [], "every register, the flags and the reloc are in the context")
+                self.assertEqual((v["vsp"], v["vip"]), vsp_vip)
+                if missing_empty:
+                    self.assertEqual(v["missing"], [], "every register, the flags and the reloc are in the context")
                 self.assertGreater(v["context_stores"], 0, "3.6+ stores part of the context with mov")
                 self.assertEqual(v["vip_direction"], 1)
                 tables.add(v["handler_table"])
-            self.assertEqual(len(tables), 1, "one handler table per VM")
+            self.assertEqual(len(tables), 1, "one handler table shared by the VMs of the image")
 
     def test_311_x64(self):
-        self.check_311(U64, VMS64, "x64")
+        self.check_table_vm(U64, VMS64, "x64", ("rbp", "rsi"))
         v = run_json([VTIL64, "vmenter", U64, "-vms", "31d4d", "-json"])["vmenters"][0]
-        self.assertEqual((v["vsp"], v["vip"]), ("rbp", "rsi"))
         # r12 and rbp are stored over the slots of the return address and the encrypted VIP
         ctx = [s["value"] for s in v["context"]]
         self.assertEqual(ctx[-2:], ["r12", "rbp"])
 
     def test_311_x86(self):
-        self.check_311(U32, VMS32, "x86")
-        v = run_json([VTIL32, "vmenter", U32, "-vms", "2afdb", "-json"])["vmenters"][0]
-        self.assertEqual((v["vsp"], v["vip"]), ("ebp", "esi"))
+        self.check_table_vm(U32, VMS32, "x86", ("ebp", "esi"))
+
+    # VMProtect 3.12 (Ultimate 3.12.0 build 2903): the same source, the same table-dispatch VM, read and labelled
+    # 3.6-3.12. x86 keeps eax out of the saved context here (missing == ['eax']), which the parse handles.
+    def test_312_x64(self):
+        self.check_table_vm(U64_312, VMS64_312, "x64", ("rbp", "rsi"))
+
+    def test_312_x86(self):
+        self.check_table_vm(U32_312, VMS32_312, "x86", ("ebp", "esi"), missing_empty=False)
 
     def test_309_x86(self):
         v = run_json([VTIL32, "vmenter", S309, "-json"])["vmenters"][0]
@@ -110,9 +126,17 @@ class VmenterParser(unittest.TestCase):
 
     def test_scan_reports_family(self):
         r = run_json([VTIL64, "scan", U64, "-json"])
-        self.assertEqual({e["family"] for e in r["vm_entries"]}, {"3.6-3.11"})
+        self.assertEqual({e["family"] for e in r["vm_entries"]}, {"3.6-3.12"})
         r = run_json([VTIL32, "scan", S309, "-json"])
         self.assertEqual([e["family"] for e in r["vm_entries"]], ["3.0-3.5"])
+
+    def test_scan_312(self):
+        # the VMProtect 3.12 demo's output: scan discovers the three VMs and labels them 3.6-3.12
+        for vtil, dump, vms in ((VTIL64, U64_312, VMS64_312), (VTIL32, U32_312, VMS32_312)):
+            r = run_json([vtil, "scan", dump, "-json"])
+            self.assertEqual({int(e["vmenter_rva"], 16) for e in r["vm_entries"]}, set(vms.values()))
+            self.assertEqual({e["family"] for e in r["vm_entries"]}, {"3.6-3.12"})
+            self.assertTrue(all(e["vmenter_parsed"] for e in r["vm_entries"]))
 
     def test_novmp_refuses_311(self):
         js = os.path.join(CACHE, "novmp311.json")
@@ -121,7 +145,7 @@ class VmenterParser(unittest.TestCase):
                        capture_output=True)
         v = json.load(open(js))["vms"][0]
         self.assertFalse(v["ok"])
-        self.assertEqual(v["family"], "3.6-3.11")
+        self.assertEqual(v["family"], "3.6-3.12")
         self.assertIn("dynamic engine", v["error"])
 
     def test_novmp32_309(self):
@@ -211,7 +235,7 @@ class Dynamic311(unittest.TestCase):
         code, r = self.dyn(snap_of(exe), vm, "--args", "2", "--values", "0x12345678,0x0fedcba9")
         self.assertEqual(code, 0)
         rep, expr, report = r["replayer"], r["expression"], r["report"]
-        self.assertEqual(report["family"], "3.6-3.11")
+        self.assertEqual(report["family"], "3.6-3.12")
         self.assertGreater(report["handlers"]["unique"], 20)
         self.assertEqual(report["paths"][0]["return"], hex(0x12345678 + 0x0fedcba9))
         ast = rep.ast
@@ -298,6 +322,40 @@ class Dynamic311(unittest.TestCase):
                 self.assertEqual(got & 0xFFFFFFFF, ref(c), bytes(c))
 
 
+# ---- the dynamic engine on VMProtect 3.12 ----
+
+@unittest.skipUnless(lazy_available() and os.path.isfile(T64_312), "Windows needed (its system DLLs) for the emulated snapshots")
+class Dynamic312(unittest.TestCase):
+    """VMProtect 3.12 end to end: the emulated snapshot (unpack.py) through the dynamic engine. The engine does not
+    depend on the VM's version, so vmp_mba comes back as x + y the same as on the 3.11 samples."""
+
+    def snap(self, exe):
+        os.makedirs(CACHE, exist_ok=True)
+        out = os.path.join(CACHE, "vmp312_" + os.path.splitext(os.path.basename(exe))[0] + ".snap")
+        if not os.path.isfile(out):
+            snapshot.take_emulated(exe, out)
+        return out
+
+    def check_mba(self, exe, vm):
+        out = os.path.join(CACHE, "dyn312")
+        code = dyn.main(["dyn", self.snap(exe), "--vm", f"{vm:x}", "--args", "2",
+                         "--values", "0x12345678,0x0fedcba9", "--out", out, "--json", os.path.join(out, f"{vm:08x}.json")])
+        self.assertEqual(code, 0)
+        r = dict(dyn.last_result)
+        rep, expr, report = r["replayer"], r["expression"], r["report"]
+        self.assertEqual(report["family"], "3.6-3.12")
+        self.assertEqual(report["paths"][0]["return"], hex(0x12345678 + 0x0FEDCBA9))
+        ast = rep.ast  # vmp_mba: (x ^ y) + 2 * (x & y), that is x + y
+        self.assertTrue(proven_equal(rep.ctx, ast, ast.extract(31, 0, expr),
+                                     ast.bvadd(rep.var_ast["arg0"], rep.var_ast["arg1"])))
+
+    def test_mba_x64(self):
+        self.check_mba(T64_312, VMS64_312["mba"])
+
+    def test_mba_x86(self):
+        self.check_mba(T32_312, VMS32_312["mba"])
+
+
 XORPACK = os.path.join(ROOT, "tests", "tools", "xorpack.py")
 PLAIN = {"x64": os.path.join(DATA, "native", "vmp_target_plain.exe"),
          "x86": os.path.join(DATA, "native", "vmp_target_plain32.exe")}
@@ -373,7 +431,7 @@ class Unpacker(unittest.TestCase):
         self.assertEqual(peel.layers(ctx[0]["identify"])[0]["name"], "unknown packer")
         last = ctx[-1]
         self.assertEqual(peel.layers(last["identify"])[0]["name"], "VMProtect")
-        self.assertEqual({v["family"] for v in last["identify"]["vm_entries"]}, {"3.6-3.11"})
+        self.assertEqual({v["family"] for v in last["identify"]["vm_entries"]}, {"3.6-3.12"})
         self.assertIn("vmpfuse devirt", last["next"])
 
 
@@ -409,7 +467,7 @@ class Driver(unittest.TestCase):
         code = driver.main(["devirt", snap, "--vms", "31d4d", "--args", "2", "--out", out, "--json", js])
         self.assertEqual(code, 0)
         vm = json.load(open(js))["vms"][0]
-        self.assertEqual(vm["family"], "3.6-3.11")
+        self.assertEqual(vm["family"], "3.6-3.12")
         self.assertEqual(vm["chain"], ["dyn"])
         self.assertEqual(vm["engine"], "dyn")
         self.assertTrue(vm["ok"])
@@ -450,7 +508,7 @@ class NoVmEntry(unittest.TestCase):
         for name in ("vmp_target_plain.exe", "vmp_target_plain32.exe"):
             out = self.devirt(os.path.join(DATA, "native", name))
             self.assertNotIn("looks packed", out)
-            self.assertIn("3.0 - 3.11", out)
+            self.assertIn("3.0 - 3.12", out)
 
 
 # ---- peel beyond native programs ----
