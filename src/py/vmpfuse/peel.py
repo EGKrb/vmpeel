@@ -182,6 +182,18 @@ def identify_native(path, pe=None):
         if ok:
             find("protector", "VMProtect", 80, f"{len(ok)} VM entr{'y' if len(ok) == 1 else 'ies'} parsed "
                  f"(VMProtect {', '.join(families)})")
+
+    # Hyperion (Byfron): tempest + .byfron record (EXE), or the large .byfron section (the DLL)
+    try:
+        from . import hyperion
+        h = hyperion.detect(pe)
+    except Exception:
+        h = None
+    if h:
+        ev = "; ".join(h["evidence"])
+        if "text" in h:
+            ev += f"; .text {h['text']['pages']} page(s), entropy {h['text']['entropy']}"
+        find("protector", "Hyperion (Byfron)", 90 if h["kind"] == "exe" else 80, ev)
     if foreign_entry and not any(f["kind"] in ("packer", "protector") for f in findings.values()):
         conf = min(90, 20 * len(packed))
         find("packer", "unknown packer", conf, "; ".join(packed))

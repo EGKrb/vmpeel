@@ -154,9 +154,13 @@ def cmd_devirt(a):
         if not os.path.isfile(image):
             raise SystemExit(f"devirt: {image} (the snapshot's dump) is missing")
     pe = pelib.load(image)
-    vtil = vtil_for(pe.arch)
     out = os.path.abspath(a.out or os.path.join(os.path.dirname(os.path.abspath(image)), "vms"))
     os.makedirs(out, exist_ok=True)
+    # Hyperion (Byfron): no VMProtect VMENTER to scan for; the family's map is the DLL's band dispatch chain
+    from . import hyperion
+    if hyperion.detect(pe):
+        return hyperion.devirt_report(image, pe, out_dir=out, json_path=a.json, dll=a.dll)
+    vtil = vtil_for(pe.arch)
     ctx = {"image": image, "arch": pe.arch, "vtil": vtil, "out": out}
 
     code, scan_out, _ = run_tool([vtil, "scan", image, "-json"], 120)
@@ -209,14 +213,15 @@ def cmd_devirt(a):
 
 
 def main(argv=None):
-    from . import dyn, peel, snapshot, unpack
+    from . import dyn, hyperion, peel, snapshot, unpack
     p = argparse.ArgumentParser(prog="vmpfuse", description="vmp-fusion (Python side)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     d = sub.add_parser("devirt", help="every VM through the right engine, with automatic fallback")
     d.add_argument("image", help="the PE file, or a .snap (vmpfuse snapshot)")
     d.add_argument("--vms", nargs="+", help="VMENTER rvas (hex); default: all the entries `scan` finds")
-    d.add_argument("--engine", default="auto", choices=("auto", "novmp", "mog", "dyn"))
+    d.add_argument("--engine", default="auto", choices=("auto", "novmp", "mog", "dyn", "hyperion"))
+    d.add_argument("--dll", dest="dll", help=f"Hyperion: {hyperion.DLL_NAME} (default: next to the image)")
     d.add_argument("--chain", help="engines to try in order, e.g. dyn,novmp (replaces the default chains)")
     d.add_argument("--args", type=int, default=2, help="the function's arguments (dyn, mog)")
     d.add_argument("--arg-size", type=int, default=4, choices=(1, 2, 4, 8))
@@ -237,6 +242,7 @@ def main(argv=None):
     snapshot.add_parsers(sub)
     unpack.add_parsers(sub)
     peel.add_parsers(sub)
+    hyperion.add_parsers(sub)
     a = p.parse_args(argv)
     return a.func(a)
 

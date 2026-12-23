@@ -14,9 +14,11 @@ d'abord le code protégé (le projet s'appelle vmp-fusion en interne : ses comma
 | moteur dynamique (`vmpfuse.py dyn`) | Unicorn + Triton | 3.0 – 3.12 | x86, x64 | expression ou flot de contrôle, IR LLVM |
 | dépaqueteur (`vmpfuse.py unpack`) | chargeur Windows émulé | tous | x86, x64 | instantané, PE dépaqueté avec ses imports |
 | peel (`vmpfuse.py peel`, `vmpfuse-vtil peel`) | identify / unpack / auto | tous | natif, .NET, Java, Python, scripts | couches, indices, fichiers nettoyés |
+| Hyperion (`vmpfuse.py hyperion`) | statique, carte sur disque | — (Byfron) | x64 | carte de dispatch par bandes, profils des handlers, pages (pas encore de levage) |
 
 `vmpfuse.py devirt` analyse une image, lit la famille VMProtect de chaque entrée de VM et envoie chaque VM aux
-moteurs qui la traitent, en passant de l'un au suivant en cas d'échec.
+moteurs qui la traitent, en passant de l'un au suivant en cas d'échec. Une image Hyperion (Byfron) est reconnue et
+part dans la branche `hyperion` à la place (sa carte de dispatch par bandes ; voir plus bas).
 
 vmpeel fait aussi partie de [Fathom](https://github.com/EGKrb/Fathom), le débogueur basé sur x64dbg (comme son
 sous-module `vmpeel`, livré dans sa release) : `vmpeel.scan`, `vmpeel.devirt`, `vmpeel.identify` et `vmpeel.peel`
@@ -71,7 +73,7 @@ vmpfuse-vtil novmp   <image> [...]                   NoVmp (les entrées 3.6+ so
 vmpfuse-vtil mog     <image> [...] -- <options MogVMP>  MogVMP (x86) ; une IR partielle compte comme un échec
 vmpfuse-vtil peel    identify|unpack|auto <fichier>  le peel Python, depuis l'interface native
 
-python vmpfuse.py devirt   <image | .snap> [--vms rva...] [--engine auto|novmp|mog|dyn] [--chain e1,e2]
+python vmpfuse.py devirt   <image | .snap> [--vms rva...] [--engine auto|novmp|mog|dyn|hyperion] [--chain e1,e2] [--dll dll]
                            [--args n --arg-size 4 --values ... --buffer i=texte --ret-size 4 --max-paths 16]
 python vmpfuse.py dyn      <image | .snap> --vm <rva> [--args n ...] [--trace] [--no-loops]
 python vmpfuse.py unpack   <exe> [--out f.snap] [--cpuid host|clean]   le chargeur exécuté jusqu'au programme
@@ -79,6 +81,7 @@ python vmpfuse.py snapshot <exe> --emulate [--engine builtin|lazy]     la même 
 python vmpfuse.py snapshot <exe> -- <args>                             un programme en cours d'exécution (natif)
 python vmpfuse.py peel     identify|unpack|auto <fichier>              packers, protecteurs, obfuscateurs, couche par couche
 python vmpfuse.py replay   <trace>... --symsize 4                      la moitié symbolique sur les traces de vmp-devirt
+python vmpfuse.py hyperion identify|map|pages|handlers <fichier> [--dll dll] [--json]  Hyperion (Byfron) : image, carte des bandes, pages, profils des handlers
 ```
 
 ## L'analyseur de VMENTER (VMProtect 3.0 – 3.12)
@@ -208,7 +211,7 @@ exécuté :
 
 | Format | Identifié | Retiré |
 |---|---|---|
-| PE natif | packers et protecteurs par noms de sections, structure (point d'entrée hors du code du programme, code rempli à l'exécution), entropie, chaînes ; VMProtect par l'analyseur de VMENTER ; compilateur par l'en-tête Rich | le chargeur émulé (unpack.py), quel que soit le packer : OEP, dump, imports ; les VM de VMProtect laissées à `devirt` |
+| PE natif | packers et protecteurs par noms de sections, structure (point d'entrée hors du code du programme, code rempli à l'exécution), entropie, chaînes ; VMProtect par l'analyseur de VMENTER ; Hyperion (Byfron) par `tempest` + `.byfron` (`hyperion.py`) ; compilateur par l'en-tête Rich | le chargeur émulé (unpack.py), quel que soit le packer : OEP, dump, imports ; les VM de VMProtect laissées à `devirt` |
 | .NET | ConfuserEx (ses constantes, anti-tamper, aplatissement, métadonnées invalides), Obfuscar (son masquage de chaînes), Dotfuscator, SmartAssembly, Babel, Eazfuscator, .NET Reactor, Agile.NET, Crypto Obfuscator, ILProtector, DNGuard, Costura, ILMerge... par leurs marques ; noms brouillés ou d'une lettre ; déchiffreurs de chaînes ; aplatissement du flot de contrôle par switch ; bundles single-file ; mode mixte | entrées de bundle, ressources, assemblys de Costura (décompressés) ; corps de méthodes qu'un initialiseur déchiffre dans sa propre image (anti-tamper : l'initialiseur exécuté sur l'image telle que le chargeur la mappe, les sections réécrites, son appel supprimé ; dans le mode JIT de ConfuserEx, dont un hook sur compileMethod donne les corps au JIT, le hook lui-même est exécuté : l'interpréteur fournit à l'initialiseur sa propre clrjit.dll (getJit, la vtable d'ICorJitCompiler, mémoire native, pointeurs de fonctions et délégués, try/finally), puis compile chaque méthode via le compileMethod que contient alors la vtable, et ce qui atteint le vrai — l'IL, les champs d'en-tête, la signature des variables locales et les clauses lues via ICorJitInfo::getEHinfo — est réécrit ; si le hook ne peut pas s'exécuter, sa table déchiffrée est lue à la place, clés par token et disposition mélangée de l'en-tête déduite de la taille des corps) ; noms renommés (un par nom brouillé et par genre, pour que surcharges et références tiennent, y compris les références que le module fait à ses propres types ; nouvelles métadonnées dans une section à part, `layers/dotnet.py` ; flux en double lus comme le runtime les lit) ; chaînes et constantes numériques déchiffrées par un interpréteur CIL (`layers/cil.py` : classes, structs, méthodes génériques, MemoryStream, décodeurs natifs x86 exécutés par Unicorn, proxys de références suivis, constructeurs statiques dont les appels anti-débogage sont sautés) et les sites réécrits en `ldstr` / `ldc` ; flot de contrôle reconstruit (`layers/cflow.py` : l'état du répartiteur suivi par interprétation abstraite, prédicats natifs exécutés, la méthode réémise avec ses blocs reliés et ses clauses d'exception déplacées) |
 | Java | Allatori, Zelix KlassMaster, DashO, Stringer, renommage ProGuard / R8, Paramorphism, Branchlock... ; aplatissement du flot de contrôle par switch ; jars dans un exe (Launch4j, exe4j, JSmooth, Jar2Exe) ; jars imbriqués | le jar extrait de l'exe, les jars imbriqués ; chaînes déchiffrées par un interpréteur de bytecode JVM (`layers/jvm.py` : clés tirées de la pile d'appels, initialiseurs statiques, concaténation de chaînes par invokedynamic) et les sites réécrits en `ldc_w`, longueur du code et stack maps inchangées ; méthodes aplaties reliées (`layers/jflow.py` : chaque goto vers le répartiteur pointé sur le bloc qu'il choisit ; l'entrée, qui tombe dans le répartiteur, reçoit les écritures que le répartiteur ferait et un goto vers son cas, le code est redisposé — branchements, alignement des switch, table d'exceptions, deltas de StackMapTable, tables de lignes et de variables locales déplacées avec leurs instructions — pour que la classe reste vérifiable sans nouvelles frames) |
 | Android | packers par leurs bibliothèques (Jiagu, Bangcle, SecNeo, Ijiami, Legu, Baidu, Alibaba...), dex dans les assets | les fichiers dex |
@@ -221,6 +224,43 @@ reste alors tel quel. Seuls les déchiffreurs sont repliés — un appel dont la
 de tableau ou appelle des méthodes de décodage (ou un décodeur générique) — et un appel qui affecterait un champ
 statique que le programme affecte lui-même est laissé tel quel.
 
+## Hyperion (Byfron)
+
+`hyperion.py` est la première version de la famille : elle lit une installation Roblox protégée Hyperion telle
+qu'elle est sur le disque, sans rien exécuter.
+
+* l'EXE (`RobloxPlayerBeta.exe`) : un `.text` de code chiffré par pages de 4 Ko, une section `tempest` (un magique
+  de 4 octets par build, `0x83e11343` dans le build `dd5930ab197f4590`), un enregistrement `.byfron` qui nomme la
+  DLL et `run` ;
+* la DLL (`RobloxPlayerBeta.dll`) : le moteur lui-même, dans une section `.byfron` exécutable (~15 Mo).
+
+`hyperion identify` distingue l'EXE de la DLL et imprime les indices ; `peel identify` les rapporte tous deux
+comme Hyperion (Byfron). `hyperion map <dll>` lit la chaîne de dispatch par bandes de la DLL : le `.text` de l'EXE
+est découpé en bandes de 2 Mo et la DLL répète un test par bande, sous trois écritures :
+
+```text
+simple   add r, -band_base | lea r, [rX - band_base]   cmp r, span - 1   jbe handler   (ou : ja next, le handler est le fall-through)
+espacé   idem, avec 1..16 octets de code étranger entre l'add et le cmp
+muté     la valeur comparée est calculée à l'exécution depuis des immédiats et deux slots clés du contexte
+         de dispatch ([rbp+0x158], [rbp+0x188] dans dd59) : mov/xor/rol/sub/imul/movsxd, puis add r, <source
+         de page> ; cmp r, 0x1fffff ; jbe handler - la base n'est jamais écrite
+```
+
+`map` renvoie chaque bande (base, span, RVA des handlers, sites des tests et sens du saut) et le résumé du
+solveur des tests mutés (sites, résolus, les deux clés résolues). `hyperion pages <exe> --dll <dll>` donne à
+chaque page `.text` son entropie, sa bande et le premier handler de la bande, et les pages qu'aucune bande ne
+couvre. `hyperion handlers <dll>` profile les handlers : un handler n'est pas un interpréteur de bytecode, c'est
+l'entrée d'une chaîne SSE2 aplatie (rotations, xor, add, produits 32x32->64 sur l'état en `[rbp+0xa0]` /
+`[rbp+0xb0]`, branches opaques, `jmp` vers le bloc suivant) qui aboutit à un épilogue commun (repose de l'état,
+longueur de flux, appel de la boucle de XOR) - un pas de flux de type ChaCha du chiffrement de page ; le profil
+donne l'étendue de chaque entrée, le mélange d'instructions, les slots du contexte, les écritures et la sortie.
+`devirt` sur une image Hyperion identifie, lit la carte et écrit `hyperion.json` avec `"complete": false` et
+`"lift": {"implemented": false, ...}` : les handlers sont profilés, leur sémantique n'est pas levée. Sur le build
+`dd5930ab197f4590`, la chaîne a 214 tests (207 simples/espacés + 7 mutés résolus sur 31, clés
+`[rbp+0x158]=0xb7d93b82`, `[rbp+0x188]=0x8953606c`), 53 bandes, et couvre 26 937 des 26 937 pages (première bande
+0x1000 et bande 0x5a01000 incluses) ; les 214 handlers font 21 058 instructions, 78,7 % vectorielles, toutes
+finissant par un `jmp`.
+
 ## Repli (`vmpfuse.py devirt`)
 
 | Famille | Chaîne |
@@ -228,6 +268,7 @@ statique que le programme affecte lui-même est laissé tel quel.
 | 3.0 – 3.5 | `novmp` → `mog` (x86) → `dyn` |
 | 3.6 – 3.12 | `dyn` → `mog` (x86, en dernier recours) |
 | inconnue | `dyn` → `mog` (x86) |
+| Hyperion (Byfron) | `hyperion` : la carte de dispatch par bandes et les profils des handlers, pas encore de levage (`complete: false`) |
 
 `devirt` lit l'image telle qu'elle est sur le disque. Le code d'un programme compressé n'y est pas encore, donc aucune
 entrée de VM n'est trouvée : lancer d'abord `vmpfuse.py unpack <exe> --out <nom>.snap`, puis `devirt <nom>.snap`.
@@ -242,6 +283,7 @@ un seul moteur, `--chain` remplace les chaînes. Le rapport (`devirt.json`) list
 
 ```powershell
 .venv\Scripts\python.exe -I tests\test_vmpfuse.py -v       # analyseur, NoVmp32, moteur dynamique, dépaqueteur, peel, pilote
+.venv\Scripts\python.exe -I tests\test_hyperion.py -v      # Hyperion : identification, carte des bandes, clés mutées, profils des handlers, pages
 powershell -ExecutionPolicy Bypass -File build.ps1 -Target mog-test
 ```
 
@@ -283,6 +325,10 @@ La CI (`.github/workflows/ci.yml`) compile `vmpfuse-vtil` x64 et x86, lance le t
     couches de scripts (`scriptobf.py`), le tableau de chaînes de javascript-obfuscator, rotation, Base64 / RC4,
     aplatissement et proxys (`jsobfio.py`) ; l'archive de PyInstaller, en clair et chiffrée (`pyfreeze.py`) ; AES
     contre FIPS-197 et SP 800-38A ; un zip.
+* `tests/test_hyperion.py` : Hyperion sur des images synthétiques construites dans le test (un EXE avec `tempest` /
+  `.byfron`, une DLL avec des tests de bande sous les formes simple, espacée, octobre et mutée et un petit handler
+  SSE2) : identification, blocs de bande, table des bandes, résolution des clés des tests mutés, profils des
+  handlers, pages, la ligne de commande et la branche `devirt` (avec son statut `lift`).
 * `tests/mog/lifter_golden_test.cpp` : les tests de référence de MogVMP sous Windows, lancés deux fois par ctest —
   MogVMP directement et via `vmpfuse-vtil32 mog`.
 

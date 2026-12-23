@@ -5,6 +5,7 @@
     vmpfuse.symbolic  Triton: replays a trace symbolically (arguments as variables), finds the virtual branches
     vmpfuse.dyn       the dynamic engine: path exploration, handler trace, merged expression, LLVM IR
     vmpfuse.driver    `vmpfuse devirt`: scan, then NoVmp / MogVMP / the dynamic engine with automatic fallback
+    vmpfuse.hyperion  Hyperion (Byfron): identification, band dispatch map, page layout (map only, no lifting yet)
 """
 
 __version__ = "0.2.0"

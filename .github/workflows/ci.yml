@@ -56,3 +56,5 @@ jobs:
         run: python -m pip install -r requirements.txt
       - name: Tests
         run: python -I tests/test_vmpfuse.py -v
+      - name: Tests (Hyperion)
+        run: python -I tests/test_hyperion.py -v
