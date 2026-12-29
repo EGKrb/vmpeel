@@ -29,7 +29,7 @@ inputs and random ones, and written as LLVM IR: a block per node switching on it
 
 import random
 
-from triton import AST_NODE, MemoryAccess, OPERAND, SOLVER_STATE, Instruction, EXCEPTION
+from triton import AST_NODE, MemoryAccess, OPCODE, OPERAND, SOLVER_STATE, Instruction, EXCEPTION
 
 from . import llvmgen
 from .loops import optimize
@@ -102,6 +102,8 @@ class VCFG:
     def _address(self, inst):
         """the AST of the first explicit memory operand's address, before the instruction runs"""
         ctx, ast = self.ctx, self.ast
+        if inst.getType() == OPCODE.X86.LEA:
+            return None  # no access: the address is data (x64 vmp_sum: lea rax, [rsi + rdi] after the VM exit)
         bits = 64 if self.rep.x64 else 32
         for op in inst.getOperands():
             if op.getType() != OPERAND.MEM:
@@ -338,6 +340,7 @@ class VCFG:
                         dst_t.add(s)
                         changed = True
         self.tainted_at = tainted
+        self.open_inputs = []  # inputs (partial) that would take a target no run took
         result = {}
         for node in self.nodes:
             seen = self.targets(node)
@@ -350,9 +353,14 @@ class VCFG:
                 if not (used & inputs or any(slot_of.get(u) in src_t for u in used)):
                     continue
                 others = ast.land([ast.lnot(ast.equal(e.H, ast.bv(v, e.H.getBitvectorSize()))) for v in seen])                     if len(seen) > 1 else ast.lnot(ast.equal(e.H, ast.bv(seen[0], e.H.getBitvectorSize())))
-                _, status, _ = ctx.getModel(others, status=True)
+                model, status, _ = ctx.getModel(others, status=True)
                 if status != SOLVER_STATE.UNSAT:
                     closed, why = False, f"{e.src} can lead it to a target no run took"
+                    # the inputs of the model, when the target reads them directly: a run to take that target
+                    by_id = {v.getId(): n for n, v in self.rep.vars.items()}
+                    found = {by_id[k]: m.getValue() for k, m in (model or {}).items() if k in by_id}
+                    if found:
+                        self.open_inputs.append(found)
                     break
                 why = "proven"
             result[node] = (closed, why)
@@ -420,13 +428,32 @@ class VCFG:
         return "\n".join(text) + "\n"
 
 
+def _pick(paths, max_runs):
+    """the paths to replay, up to max_runs: first those that take a decision (site, target) the ones picked before
+    did not, the longest first, then the longest others"""
+    order = sorted(paths, key=lambda q: -len(q.branches))
+    picked, seen = [], set()
+    for p in order:
+        new = {(b.site, b.value) for b in p.branches} - seen
+        if len(picked) < max_runs and (new or not picked):
+            picked.append(p)
+            seen |= new
+    for p in order:
+        if len(picked) < max_runs and all(p is not q for q in picked):
+            picked.append(p)
+    return picked
+
+
 def summarize(rep, emu, paths, run_concrete, ret_bits, memory_inputs, mapped, out_base=None, log=print,
-              max_runs=4):
-    """the control flow of the explored paths, as a report (dict, with "summary" and "llvm"), or None"""
+              max_runs=4, refine=1):
+    """the control flow of the explored paths, as a report (dict, with "summary" and "llvm"), or None. When the
+    graph does not close or disagrees with the emulator, up to `refine` more rounds: the inputs where the model
+    went wrong (an edge no run took, a wrong result) and those the closure's solver gives for a target no run
+    took are run, and the graph is rebuilt with them"""
     if not rep.vip_reg:
         return None
     runs = []
-    for p in sorted(paths, key=lambda q: -len(q.branches))[:max_runs]:
+    for p in _pick(paths, max_runs):
         steps = []
         if run_concrete(p.inputs, None, steps) is None:
             return {"ok": False, "error": "a path did not replay"}
@@ -441,53 +468,80 @@ def summarize(rep, emu, paths, run_concrete, ret_bits, memory_inputs, mapped, ou
     import time
     t0 = time.time()
     stack = (emu.areas["stack"], emu.areas["stack"] + 0x200000)
-    g = VCFG(rep, emu.ps, stack, mapped, rep.vm_ranges, memory_inputs)
-    try:
-        g.build(runs, log)
-    except Conflict as e:
-        log(f"  control flow: not rebuilt ({e})")
-        return {"ok": False, "error": str(e)}
-    log(f"  control flow: built in {time.time() - t0:.1f} s")
-    import os as _os
-    if _os.environ.get("VMPFUSE_VCFG_DEBUG"):
-        with open(_os.environ["VMPFUSE_VCFG_DEBUG"], "w") as f:
-            for (src, val), e in g.edges.items():
-                hv = sorted(g._vars_of(e.H)) if e.H is not None else []
-                f.write(f"{src} --{val if val is None else hex(val)}--> {e.dst} hits={e.hits} steps={e.steps} H vars={hv[:8]}" + chr(10))
-    closure = g.closure()
-    log(f"  control flow: closure in {time.time() - t0:.1f} s")
-    closed = all(c for c, _ in closure.values())
-    log(f"  control flow: {len(g.nodes)} decision node(s), {len(g.edges)} edge(s), {len(g.slots)} state slot(s), "
-        f"{len(g.pinned)} pointer slot(s) kept; {'closed' if closed else 'NOT closed'}")
 
     rng = random.Random(7)
     names = list(rep.vars)
+
+    def random_case():
+        return {n: rng.randrange(1 << min(rep.vars[n].getBitSize(), 32)) if rep.vars[n].getBitSize() <= 8
+                else rng.randrange(41) for n in names}
     cases = [dict(p.inputs) for p in paths]
     for _ in range(12):
-        cases.append({n: rng.randrange(1 << min(rep.vars[n].getBitSize(), 32)) if rep.vars[n].getBitSize() <= 8
-                      else rng.randrange(41) for n in names})
+        cases.append(random_case())
     for p in paths[:4]:
         for n in names:
             c = dict(p.inputs)
             c[n] = rng.randrange(1 << min(rep.vars[n].getBitSize(), 8))
             cases.append(c)
     mask = (1 << ret_bits) - 1
-    checks = []
-    for c in cases:
-        r = run_concrete(c, 600_000)
-        if r is None:
-            checks.append({"inputs": {k: hex(v) for k, v in c.items()}, "skipped": True})
-            continue
-        got = g.evaluate(c)
-        checks.append({"inputs": {k: hex(v) for k, v in c.items()}, "emulator": hex(r & mask),
-                       "model": None if got is None else hex(got & mask),
-                       "ok": got is not None and (got & mask) == (r & mask)})
-    done = [x for x in checks if not x.get("skipped")]
-    ok = bool(done) and all(x["ok"] for x in done)
-    log(f"  control flow model: {sum(x['ok'] for x in done)}/{len(done)} checks against the emulator agree")
+    refined = 0
+    while True:
+        g = VCFG(rep, emu.ps, stack, mapped, rep.vm_ranges, memory_inputs)
+        try:
+            g.build(runs, log)
+        except Conflict as e:
+            log(f"  control flow: not rebuilt ({e})")
+            return {"ok": False, "error": str(e), "refined": refined}
+        log(f"  control flow: built in {time.time() - t0:.1f} s")
+        import os as _os
+        if _os.environ.get("VMPFUSE_VCFG_DEBUG"):
+            with open(_os.environ["VMPFUSE_VCFG_DEBUG"], "w") as f:
+                for (src, val), e in g.edges.items():
+                    hv = sorted(g._vars_of(e.H)) if e.H is not None else []
+                    f.write(f"{src} --{val if val is None else hex(val)}--> {e.dst} hits={e.hits} steps={e.steps} H vars={hv[:8]}" + chr(10))
+        closure = g.closure()
+        log(f"  control flow: closure in {time.time() - t0:.1f} s")
+        closed = all(c for c, _ in closure.values())
+        log(f"  control flow: {len(g.nodes)} decision node(s), {len(g.edges)} edge(s), {len(g.slots)} state slot(s), "
+            f"{len(g.pinned)} pointer slot(s) kept; {'closed' if closed else 'NOT closed'}")
+
+        checks, wrong = [], []
+        for c in cases:
+            r = run_concrete(c, 600_000)
+            if r is None:
+                checks.append({"inputs": {k: hex(v) for k, v in c.items()}, "skipped": True})
+                continue
+            got = g.evaluate(c)
+            good = got is not None and (got & mask) == (r & mask)
+            checks.append({"inputs": {k: hex(v) for k, v in c.items()}, "emulator": hex(r & mask),
+                           "model": None if got is None else hex(got & mask), "ok": good})
+            if not good:
+                wrong.append(c)
+        done = [x for x in checks if not x.get("skipped")]
+        ok = bool(done) and all(x["ok"] for x in done)
+        log(f"  control flow model: {sum(x['ok'] for x in done)}/{len(done)} checks against the emulator agree")
+        if (ok and closed) or refined >= refine:
+            break
+        # another round: the runs the graph lacked, then checked again on new random inputs as well
+        extra = wrong + [{**paths[0].inputs, **m} for m in g.open_inputs]
+        added = 0
+        for c in extra:
+            if added >= 3 or any(c == r_ for r_, _ in runs):
+                continue
+            steps = []
+            if run_concrete(c, 600_000, steps) is not None:
+                runs.append((c, steps))
+                added += 1
+        if not added:
+            break
+        refined += 1
+        cases += [random_case() for _ in range(12)]
+        log(f"  control flow: {added} run(s) added where the model went wrong or did not close, rebuilt "
+            f"(round {refined})")
     report = {"ok": ok, "closed": closed, "nodes": len(g.nodes), "edges": len(g.edges),
               "state_slots": [hex(s) for s in sorted(g.slots)], "pointer_slots": [hex(s) for s in sorted(g.pinned)],
-              "closure": {str(n): why for n, (c, why) in closure.items()}, "runs": len(runs), "checks": checks}
+              "closure": {str(n): why for n, (c, why) in closure.items()}, "runs": len(runs), "refined": refined,
+              "checks": checks}
     if not ok:
         return report
     try:

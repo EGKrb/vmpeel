@@ -402,7 +402,12 @@ def cmd_dyn(a):
         def repeated(ps):
             if len(ps) < 3:
                 return False
-            return any(len({b.site for b in p.branches}) < len(p.branches) for p in ps)
+            if any(len({b.site for b in p.branches}) < len(p.branches) for p in ps):
+                return True
+            # decisions at distinct sites that multiply (independent tests: 2^n paths for n sites), not a chain of
+            # exclusive ones (n + 1 paths): the runs so far and the flips still to run outnumber the sites
+            sites = {b.site for p in ps for b in p.branches}
+            return len(sites) >= 3 and len(ps) + len(explorer.pending) > len(sites) + 1
         explorer.stop_when = repeated
     paths, complete = explorer.explore(initial)
     complete = complete and all(r.reason == "returned" for r in run_infos)
@@ -420,8 +425,14 @@ def cmd_dyn(a):
             if not (loop and loop.get("ok")) and explorer.pending and len(paths) < a.max_paths:
                 # neither: the paths, up to --max-paths
                 explorer.stop_when = lambda ps: False
+                before = len(paths)
                 paths, complete = explorer.resume()
                 complete = complete and all(r.reason == "returned" for r in run_infos)
+                if not complete and returned() and len(paths) > before and cfg and "error" not in cfg:
+                    # the graph was built but did not close or check: once more, from the paths enumerated since
+                    print(f"  control flow: again from {len(paths)} path(s)", flush=True)
+                    cfg = vcfg.summarize(rep, emu, paths, run_concrete, a.ret_size * 8, memory_inputs, mapped,
+                                         out_base, refine=0)
 
     report = {"engine": "dyn", "arch": pe.arch, "image": os.path.abspath(a.image), "snapshot": bool(snap), "start_rva": hex(start),
               "start": how, "vmenter_rva": hex(a.vm) if a.vm is not None else None,

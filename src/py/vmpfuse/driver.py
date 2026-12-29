@@ -100,6 +100,24 @@ def attempt_mog(a, ctx, vm):
     return res
 
 
+def start_behind_stub(image, vm):
+    """the function to call when scan's site reaches the VMENTER through a JMP stub (its rel32 does not land on the
+    PUSH, so dyn's own site search finds nothing): the function of that site, as dyn picks it; None otherwise"""
+    import struct
+    from . import dyn
+    site = vm.get("site_rva")
+    if not site:
+        return None
+    site = int(site, 16) if isinstance(site, str) else site
+    pe = pelib.load(image)
+    raw = pe.read(site, 5)
+    if not raw:
+        return None
+    if raw[0] in (0xE8, 0xE9) and (site + 5 + struct.unpack_from("<i", raw, 1)[0]) & 0xFFFFFFFF == vm["rva"]:
+        return None
+    return dyn.start_of(pe, site)[0]
+
+
 def attempt_dyn(a, ctx, vm):
     from . import dyn
     js = os.path.join(ctx["out"], f"{vm['rva']:08x}.dyn.json")
@@ -113,6 +131,10 @@ def attempt_dyn(a, ctx, vm):
         argv += ["--symbolic-buffer", str(b)]
     if a.start:
         argv += ["--start", a.start]
+    else:
+        start = start_behind_stub(ctx["image"], vm)
+        if start is not None:
+            argv += ["--start", f"{start:x}"]
     t0 = time.time()
     res = {"engine": "dyn"}
     try:
@@ -141,8 +163,9 @@ def no_entry_hint(pe, image):
         return (f"  the file looks packed: no data on disk for {', '.join(empty)} (filled at run time). Unpack it first:\n"
                 f"    vmpfuse.py unpack \"{image}\" --out \"{snap}\"\n"
                 f"    vmpfuse.py devirt \"{snap}\"")
-    return ("  the scan looks for a jmp / call to `push imm32; call rel32` in another executable section (VMProtect\n"
-            "  3.0 - 3.12; later versions are untested). The program may have no virtualized function, be protected by\n"
+    return ("  the scan looks for a jmp / call to `push imm32; call rel32` in another executable section, or to a jmp\n"
+            "  stub / push imm32 the VMENTER parser reads to a dispatch (VMProtect 3.0 - 3.12; later versions are\n"
+            "  untested). The program may have no virtualized function, be protected by\n"
             "  another version or tool, or be packed: `vmpfuse.py peel identify <image>` tells what it recognizes")
 
 

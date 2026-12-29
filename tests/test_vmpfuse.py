@@ -27,6 +27,7 @@ import io
 import json
 import os
 import random
+import struct
 import subprocess
 import sys
 import unittest
@@ -36,7 +37,7 @@ sys.path.insert(0, os.path.join(ROOT, "src", "py"))
 
 from triton import SOLVER_STATE  # noqa: E402
 
-from vmpfuse import dyn, driver, nativeir, snapshot  # noqa: E402
+from vmpfuse import dyn, driver, hyperion, nativeir, snapshot  # noqa: E402
 
 DATA = os.path.join(ROOT, "tests", "data")
 CACHE = os.path.join(ROOT, "tests", ".cache")
@@ -255,11 +256,11 @@ class Dynamic311(unittest.TestCase):
             return "cfg", report["cfg"]
         return "loop", report.get("loop", {})
 
-    def check_sum(self, exe, vm, bits):
+    def check_sum(self, exe, vm, bits, snap=None):
         # vmp_sum(n, k) = sum of i * k for i < n: a loop over n. It must come out whole (a loop, not one path per
         # n), and be right for every n, far beyond the iteration counts the runs went through. On x86 the 64-bit
         # result comes back in edx:eax, all of it checked
-        code, r = self.dyn(snap_of(exe), vm, "--args", "2", "--values", "3,5", "--ret-size", "8")
+        code, r = self.dyn(snap or snap_of(exe), vm, "--args", "2", "--values", "3,5", "--ret-size", "8")
         self.assertEqual(code, 0)
         report = r["report"]
         self.assertTrue(report["complete"])
@@ -290,10 +291,13 @@ class Dynamic311(unittest.TestCase):
         self.check_sum(T32, VMS32["sum"], 64)
 
     def test_check_serial_whole(self):
+        self.check_serial(snap_of(T64), VMS64["check"])
+
+    def check_serial(self, snap, vm):
         # vmp_check(serial): each of the 8 bytes tested (a branch each, in a loop of fixed count): 256 paths, and
         # the rebuilt control flow takes all of them from a few runs. Checked on 20000 serials against the C source
         # (tests/data/vmp311/vmp_target.c): ok only when every (serial[i] ^ 0x2a) + i == expected[i] + i
-        code, r = self.dyn(snap_of(T64), VMS64["check"], "--args", "1", "--buffer", "0=12345678",
+        code, r = self.dyn(snap, vm, "--args", "1", "--buffer", "0=12345678",
                            "--symbolic-buffer", "0", "--max-paths", "12")
         self.assertEqual(code, 0)
         report = r["report"]
@@ -354,6 +358,27 @@ class Dynamic312(unittest.TestCase):
 
     def test_mba_x86(self):
         self.check_mba(T32_312, VMS32_312["mba"])
+
+    # vmp_sum as on 3.11. On x64 the VM exits into a native lea rax, [rsi + rdi]: an address computed, not read,
+    # which the rebuilt control flow must not take for a decision
+    dyn, summarized, check_sum = Dynamic311.dyn, Dynamic311.summarized, Dynamic311.check_sum
+
+    def test_sum_x64(self):
+        self.check_sum(T64_312, VMS64_312["sum"], 64, self.snap(T64_312))
+
+    def test_sum_x86_64bit_result(self):
+        self.check_sum(T32_312, VMS32_312["sum"], 64, self.snap(T32_312))
+
+    # vmp_check as on 3.11. On x64 the 8 tests are decisions at distinct sites (no site met twice in a path): the
+    # paths multiply without repeating a decision, and the exploration must stop at a few of them all the same,
+    # not enumerate --max-paths of the 256
+    check_serial = Dynamic311.check_serial
+
+    def test_check_serial_x64(self):
+        self.check_serial(self.snap(T64_312), VMS64_312["check"])
+
+    def test_check_serial_x86(self):
+        self.check_serial(self.snap(T32_312), VMS32_312["check"])
 
 
 XORPACK = os.path.join(ROOT, "tests", "tools", "xorpack.py")

@@ -9,19 +9,50 @@
 //   thresh --rva <function begin, from .pdata, else the site>
 // and the VMProtect family of the entry ("3.0-3.5" / "3.6-3.12", from the VMENTER parser, vmenter.cpp): the
 // vmpfuse driver sends 3.6 - 3.12 VMs to the dynamic engine, NoVmp and MogVMP handling 3.0 - 3.5 only.
-// The discovery pattern (push imm32; call rel32) is the same from 3.0 to 3.12.
+// The discovery pattern (push imm32; call rel32) is the same from 3.0 to 3.12; a JMP stub in front of the PUSH, or
+// a PUSH not directly followed by the CALL, is accepted when the VMENTER parser reads the entry (see below).
 #include "pe_view.hpp"
 #include "vmenter.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <string>
 
 namespace vmpfuse
 {
+	namespace
+	{
+		// Up to this many JMP rel32 / rel8 hops between the site's target and the PUSH imm32 of the VMENTER
+		constexpr int max_stub_hops = 4;
+
+		// the PUSH imm32 a stub of JMPs leads to, from rva (itself when it is one); every hop in an executable section
+		std::optional<uint32_t> push_behind_jmps( const pe_view& pe, uint32_t rva, std::vector<uint32_t>& hops )
+		{
+			for ( int i = 0; i <= max_stub_hops; i++ )
+			{
+				auto* s = pe.section_of( rva );
+				const uint8_t* t = pe.ptr( rva, 5 );
+				if ( !s || !s->executable() || !t ) return std::nullopt;
+				if ( t[ 0 ] == 0x68 ) return rva;
+				hops.push_back( rva );
+				if ( t[ 0 ] == 0xE9 ) { int32_t rel; std::memcpy( &rel, t + 1, 4 ); rva = uint32_t( rva + 5 + int64_t( rel ) ); }
+				else if ( t[ 0 ] == 0xEB ) rva = uint32_t( rva + 2 + int8_t( t[ 1 ] ) );
+				else return std::nullopt;
+			}
+			return std::nullopt;
+		}
+	}
+
+	// Besides the classic stub (the target is `push imm32; call rel32`, taken on its bytes as NoVmp does), the target
+	// may be a JMP stub in front of the PUSH, or the PUSH may be followed by something else than the CALL (a JMP, junk):
+	// such a candidate is kept only when the VMENTER parser (vmenter.cpp) reads it to a dispatch with a VSP, a VIP
+	// and a constant first handler, so arbitrary code that starts with a PUSH imm32 is not reported.
 	std::vector<vm_entry> discover_vm_entries( const pe_view& pe )
 	{
 		std::vector<vm_entry> out;
+		std::vector<uint32_t> stub_hops; // the JMPs of the stubs followed: not sites themselves
 		for ( auto& scn : pe.sections )
 		{
 			if ( !scn.executable() ) continue;
@@ -46,17 +77,31 @@ namespace vmpfuse
 				if ( !tscn || tscn == &scn || !tscn->executable() ) continue;
 
 				// and is a VMENTER: push imm32; call rel32
+				uint32_t vmenter = target;
 				const uint8_t* t = pe.ptr( target, 6 );
-				if ( !t || t[ 0 ] != 0x68 || t[ 5 ] != 0xE8 ) continue;
+				if ( !t || t[ 0 ] != 0x68 || t[ 5 ] != 0xE8 )
+				{
+					// or a variant of it, kept only when the VMENTER parser reads it to its dispatch
+					std::vector<uint32_t> hops;
+					auto push = push_behind_jmps( pe, target, hops );
+					if ( !push || !parse_vmenter_any( pe, *push ).ok ) continue;
+					vmenter = *push;
+					stub_hops.insert( stub_hops.end(), hops.begin(), hops.end() );
+				}
 
 				vm_entry e;
 				e.site_rva = site;
-				e.vmenter_rva = target;
+				e.vmenter_rva = vmenter;
 				e.mid_routine = mid;
 				e.function = pe.function_of( site );
 				out.push_back( e );
 			}
 		}
+		// a JMP of a stub, in another section than the PUSH it leads to, matches as a site of its own: drop it
+		if ( !stub_hops.empty() )
+			out.erase( std::remove_if( out.begin(), out.end(), [ & ] ( const vm_entry& e )
+						   { return std::find( stub_hops.begin(), stub_hops.end(), e.site_rva ) != stub_hops.end(); } ),
+					   out.end() );
 		return out;
 	}
 
