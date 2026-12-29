@@ -186,13 +186,37 @@ def cmd_devirt(a):
     vtil = vtil_for(pe.arch)
     ctx = {"image": image, "arch": pe.arch, "vtil": vtil, "out": out}
 
-    code, scan_out, _ = run_tool([vtil, "scan", image, "-json"], 120)
-    try:
-        scan = json.loads(scan_out[scan_out.index("{"):])
-    except Exception:
-        raise SystemExit(f"devirt: scan failed:\n{scan_out}")
-    entries = [{"rva": int(e["vmenter_rva"], 16), "site_rva": e["site_rva"], "family": e.get("family") or ""}
-               for e in scan["vm_entries"]]
+    def _scan(img):
+        _, so, _ = run_tool([vtil, "scan", img, "-json"], 120)
+        try:
+            sc = json.loads(so[so.index("{"):])
+        except Exception:
+            raise SystemExit(f"devirt: scan failed:\n{so}")
+        return [{"rva": int(e["vmenter_rva"], 16), "site_rva": e["site_rva"], "family": e.get("family") or ""}
+                for e in sc["vm_entries"]]
+
+    entries = _scan(image)
+    # a packed program's VMENTERs live in sections that are empty on disk (filled by the loader at run time), so
+    # scan finds nothing until the image is unpacked. Do it automatically, then scan the dumped image and go on.
+    if not entries and getattr(a, "auto_unpack", True) and not image.lower().endswith(".dump.exe"):
+        empty = [s.name for s in pe.sections if s.executable and s.rawsize == 0 and s.vsize > 0x1000]
+        if empty:
+            print(f"devirt: 0 VM entries on disk ({', '.join(empty)} empty \u2014 the image is packed); unpacking first ...",
+                  flush=True)
+            from . import unpack as _unpack
+            snap_out = os.path.join(out, os.path.splitext(os.path.basename(image))[0] + ".snap")
+            try:
+                rep = _unpack.unpack(image, out=snap_out, timeout_s=600, log=lambda m: print("  " + m, flush=True))
+            except Exception as e:
+                rep = {"ok": False, "error": repr(e)}
+            dump = rep.get("dump")
+            if rep.get("ok") and dump and os.path.isfile(dump):
+                image, pe = dump, pelib.load(dump)
+                ctx["image"], a.image = dump, rep.get("snapshot") or a.image
+                entries = _scan(image)
+                print(f"devirt: unpacked to {os.path.basename(dump)} \u2014 {len(entries)} VM(s) found")
+            else:
+                print(f"devirt: auto-unpack did not help ({rep.get('error') or 'still no VM entry'})")
     if a.vms:
         wanted = [int(v, 16) for v in a.vms]
         known = {e["rva"]: e for e in entries}
@@ -259,6 +283,8 @@ def main(argv=None):
     d.add_argument("--timeout", type=int, default=1800, help="seconds per static engine run")
     d.add_argument("--out")
     d.add_argument("--json")
+    d.add_argument("--no-auto-unpack", dest="auto_unpack", action="store_false",
+                   help="do not auto-unpack a packed image when scan finds no VM entry (default: unpack and retry)")
     d.set_defaults(func=cmd_devirt)
 
     dyn.add_parsers(sub)

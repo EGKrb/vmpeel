@@ -150,6 +150,12 @@ random inputs and written as LLVM IR (a block per node switching on its target, 
 (8 byte tests, 256 paths) comes from 3 runs. `loops.py` (one loop summarized from one run) remains the fallback,
 and `nativeir.py` compiles such IR into a DLL (clang + link.exe), which the tests call.
 
+**C output** (`to_c.py`). The devirtualized LLVM function is also lowered to compilable C beside the `.ll`
+(`<rva>.dyn.c`): SSA values become variables, control flow becomes labels and `goto`, phis per-predecessor copies,
+so the result is readable source without a downstream decompiler — `vmp_mba` → `return arg1 + arg0;`, `vmp_sum`
+its closed form, `vmp_check` the eight byte tests. Arithmetic is on the natural C widths (8/16/32/64), so C's
+wrapping matches the IR; a shape it does not render leaves a `c_note` in the report and the `.ll` as the fallback.
+
 Things that matter with VMProtect, each found on the 3.11 samples:
 
 * **Packed programs need their loader's memory.** The VMs keep pointers into memory the loader allocated: an
@@ -249,8 +255,10 @@ all ending in a `jmp`.
 | unknown | `dyn` → `mog` (x86) |
 | Hyperion (Byfron) | `hyperion`: the band dispatch map and handler profiles, no lifting yet (`complete: false`) |
 
-`devirt` reads the image as it is on disk. A packed program's code is not there yet, so no VM entry is found: run
-`vmpfuse.py unpack <exe> --out <name>.snap` first, then `devirt <name>.snap`. VMProtect 3.12 is covered: it is the
+`devirt` reads the image as it is on disk. When the file is packed its code is not there yet, so `scan` finds no
+VM entry — `devirt` then **unpacks it automatically** (its emulated loader) and scans the dumped image, so a packed
+`.exe` works directly: `devirt <packed.exe>`. `--no-auto-unpack` keeps the old behaviour, and
+`vmpfuse.py unpack <exe> --out <name>.snap` then `devirt <name>.snap` still works. VMProtect 3.12 is covered: it is the
 same table-dispatch VM as 3.6 – 3.11 (`tests/data/vmp312/`, below). VMProtect 3.13 and later are untested.
 
 MogVMP on a 3.11 VM stops before the VMEXIT and still writes a partial IR with exit code 0; `vmpfuse-vtil mog`

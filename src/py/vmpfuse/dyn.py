@@ -480,6 +480,16 @@ def cmd_dyn(a):
         report["error"] = run_infos[-1].reason if run_infos else "no run"
     report["handlers"] = handler_report(paths, pe.image_base)
     report["ok"] = ok
+    # direct decompilation: lower the devirtualized LLVM function to C (expression, control flow or loop)
+    if ok and report.get("llvm") and out_base:
+        try:
+            from . import to_c
+            hdr = f"vmpeel devirt: VM {report.get('vmenter_rva') or '?'} (VMProtect {report.get('family') or '?'})"
+            with open(out_base + ".c", "w") as f:
+                f.write(to_c.function_to_c(report["llvm"], header=hdr))
+            report["c"] = out_base + ".c"
+        except Exception as e:
+            report["c_note"] = f"no C emitted ({type(e).__name__}: {e})"
     report["seconds"] = round(time.time() - t0, 1)
     js = a.json or out_base + ".json"
     with open(js, "w") as f:
@@ -492,6 +502,8 @@ def cmd_dyn(a):
         print(f"  result = {report['expression'][:300]}")
     if report.get("ir"):
         print(f"  {report['ir']}")
+    if report.get("c"):
+        print(f"  {report['c']}")
     print(f"  {js}")
     return 0 if ok else 1
 

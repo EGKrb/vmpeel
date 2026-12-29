@@ -162,6 +162,12 @@ LLVM (un bloc par nœud qui choisit sa cible, un bloc par arête), que `opt -O3`
 256 chemins) vient de 3 exécutions. `loops.py` (une boucle résumée à partir d'une exécution) reste le repli, et
 `nativeir.py` compile cette IR en DLL (clang + link.exe), que les tests appellent.
 
+**Sortie C** (`to_c.py`). La fonction LLVM dévirtualisée est aussi abaissée en C compilable à côté du `.ll`
+(`<rva>.dyn.c`) : les valeurs SSA deviennent des variables, le flot de contrôle des labels et des `goto`, les phi des
+copies par prédécesseur — du source lisible sans décompilateur en aval : `vmp_mba` → `return arg1 + arg0;`, `vmp_sum`
+sa forme close, `vmp_check` les huit tests d'octets. L'arithmétique est sur les largeurs C naturelles (8/16/32/64),
+donc le débordement C correspond à l'IR ; une forme non rendue laisse un `c_note` dans le rapport et le `.ll` en repli.
+
 Ce qui compte avec VMProtect, trouvé à chaque fois sur les échantillons 3.11 :
 
 * **Les programmes empaquetés ont besoin de la mémoire de leur chargeur.** Les VM gardent des pointeurs vers la
@@ -270,8 +276,10 @@ finissant par un `jmp`.
 | inconnue | `dyn` → `mog` (x86) |
 | Hyperion (Byfron) | `hyperion` : la carte de dispatch par bandes et les profils des handlers, pas encore de levage (`complete: false`) |
 
-`devirt` lit l'image telle qu'elle est sur le disque. Le code d'un programme compressé n'y est pas encore, donc aucune
-entrée de VM n'est trouvée : lancer d'abord `vmpfuse.py unpack <exe> --out <nom>.snap`, puis `devirt <nom>.snap`.
+`devirt` lit l'image telle qu'elle est sur le disque. Quand le fichier est compressé son code n'y est pas encore,
+donc `scan` ne trouve aucune entrée de VM — `devirt` le **dépaquette alors automatiquement** (son chargeur émulé) et
+scanne l'image extraite : un `.exe` empaqueté marche directement, `devirt <exe_packé>`. `--no-auto-unpack` garde
+l'ancien comportement, et `vmpfuse.py unpack <exe> --out <nom>.snap` puis `devirt <nom>.snap` fonctionne toujours.
 VMProtect 3.12 est couvert : c'est la même VM à répartition par table que 3.6 – 3.11 (`tests/data/vmp312/`,
 ci-dessous). VMProtect 3.13 et les versions suivantes n'ont pas été testés.
 
