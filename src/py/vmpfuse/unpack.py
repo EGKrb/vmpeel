@@ -257,6 +257,14 @@ def unpack(exe, out=None, timeout_s=600, max_instructions=0, log=print, cpuid="h
     meta = {"exe": os.path.abspath(exe), "args": [], "emulated": True, "emulator": "vmpfuse.unpack",
             "pe64": proc.x64, "image_base": proc.image, "size_of_image": proc.pe.size_of_image,
             "teb": proc.teb, "peb": proc.peb, "oep_rva": proc.oep - proc.image, "cpuid": proc.cpuid, "regions": []}
+    if proc.cpuid == "host":
+        # Record this machine's CPUID so the snapshot devirtualizes the same on any machine or OS (VMProtect
+        # folds CPUID into its VM keys): without it, replaying where the real processor cannot be queried (Linux)
+        # presents different CPUID and the keys diverge. See emu.capture_cpuid_map / Emulator.cpuid_map.
+        from .emu import capture_cpuid_map
+        cm = capture_cpuid_map()
+        if cm:
+            meta["cpuid_map"] = cm
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for i, (begin, end, perms) in enumerate(uc.mem_regions()):
             data = bytes(uc.mem_read(begin, end - begin + 1))

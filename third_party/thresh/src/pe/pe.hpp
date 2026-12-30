@@ -1,12 +1,16 @@
 #pragma once
 
+#ifdef _WIN32
 #include <Windows.h>
+#include <winnt.h>
+#else
+#include "win_pe_compat.hpp"
+#endif
 #include <cstdint>
 #include <expected>
 #include <span>
 #include <string>
 #include <vector>
-#include <winnt.h>
 
 // #include "section.h"
 

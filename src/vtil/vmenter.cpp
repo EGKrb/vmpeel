@@ -7,6 +7,12 @@
 #include <map>
 #include <sstream>
 
+#ifndef _MSC_VER
+// MSVC byte-swap intrinsics, as the GCC/Clang builtins (used by the BSWAP case below).
+#define _byteswap_uint64 __builtin_bswap64
+#define _byteswap_ulong  __builtin_bswap32
+#endif
+
 namespace vmpfuse
 {
 	namespace

@@ -96,6 +96,20 @@ def host_cpuid(leaf, subleaf=0):
     return tuple(out)
 
 
+def capture_cpuid_map():
+    """The host's CPUID over the leaves VMProtect reads, as {"leaf:sub": [a, b, c, d]} (host-independent replay),
+    or None off a real x64 Windows processor. Stored in a snapshot so it replays the same on any machine or OS."""
+    if host_cpuid(0) is None:
+        return None
+    leaves = list(range(0x00, 0x21)) + list(range(0x40000000, 0x40000011)) + list(range(0x80000000, 0x80000021))
+    m = {}
+    for leaf in leaves:
+        r = host_cpuid(leaf, 0)
+        if r is not None:
+            m[f"{leaf}:0"] = list(r)
+    return m
+
+
 class Emulator:
     def __init__(self, pe, stdcall=None, snapshot=None, cpuid=None):
         """pe: vmpfuse.pe.PE (from the file, or the snapshot's dump); snapshot: (meta, [(addr, bytes)]) or None"""
@@ -108,6 +122,10 @@ class Emulator:
         # "host" for a native snapshot, "clean" otherwise (see call())
         meta = snapshot[0] if snapshot else {}
         self.cpuid = cpuid or meta.get("cpuid") or ("host" if snapshot and not meta.get("emulated") else "clean")
+        # CPUID the snapshot was captured with (if recorded): replayed verbatim, so a snapshot made on one machine
+        # devirtualizes the same on any machine or OS, even where the real processor cannot be queried (Linux).
+        cm = meta.get("cpuid_map")
+        self.cpuid_map = {tuple(int(x, 0) for x in k.split(":")): tuple(v) for k, v in cm.items()} if cm else None
         self._uc_regs = [getattr(X, "UC_X86_REG_" + r.upper()) for r in self.regnames]
         self.stubs = {}       # stub address -> "dll!name"
         self.ret_pages = set()
@@ -365,7 +383,10 @@ class Emulator:
 
         def hook_cpuid(uc, _):
             leaf, sub = uc.reg_read(X.UC_X86_REG_EAX) & 0xFFFFFFFF, uc.reg_read(X.UC_X86_REG_ECX) & 0xFFFFFFFF
-            if self.cpuid == "host" and host_cpuid(0) is not None:
+            stored = self.cpuid_map.get((leaf, sub)) or self.cpuid_map.get((leaf, 0)) if self.cpuid_map else None
+            if stored is not None:
+                r = stored
+            elif self.cpuid == "host" and host_cpuid(0) is not None:
                 r = host_cpuid(leaf, sub)
             elif 0x40000000 <= leaf < 0x50000000:
                 r = (0, 0, 0, 0)

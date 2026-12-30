@@ -64,6 +64,36 @@ Visual Studio 2022, CMake 3.24+, Ninja ; MogVMP a besoin du superbuild LLVM 17 /
 partie Python tourne dans `.venv` (`unicorn`, `triton-library` ; `pefile`, `capstone` pour vmp-lazy-unpack,
 optionnel).
 
+### Compiler sous Linux
+
+vmp-fusion compile et tourne aussi sur une toolchain GNU/Linux 64 bits (développé avec GCC 14, testé sous WSL / Ubuntu).
+
+Le moteur Python et `vmpfuse-vtil` — les commandes `scan`, `novmp`, `vmenter`, `dump`, `peel`, `thresh` et `reduce` —
+se compilent directement depuis le `CMakeLists.txt` racine :
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target vmpfuse-vtil        # -> build/vmpfuse-vtil
+```
+
+La partie Python tourne dans un virtualenv (`unicorn`, `triton-library`, `z3-solver`, `capstone`, `keystone-engine`) ;
+la récursion native de NoVmp et du moteur demande `ulimit -s unlimited`. (`thresh`/`reduce` réduisent une routine à la
+même structure que sous Windows ; la passe finale de l'optimiseur peut laisser quelques instructions de plus ou de
+moins — une différence d'ordre d'itération, pas de correction.)
+
+`mog` se compile à part, car il lie remill et LLVM 17, bâtis depuis les sources au préalable :
+
+```sh
+scripts/build-mog-linux.sh           # bâtit LLVM 17 + remill (heures, ~25-40 Go) puis -> dist/vmpfuse-mog
+scripts/build-mog-linux.sh --help    # --jobs, --work, --remill, --deps-only, --mog-only, --rebuild-deps
+```
+
+Il faut `gcc-14`/`g++-14` (GCC 15 ne compile pas LLVM 17), CMake, Ninja, git et xz. Le superbuild des dépendances est
+la partie longue, à ne faire qu'une fois ; la compilation de LLVM est gourmande en mémoire, donc le script se limite à
+deux jobs parallèles par défaut (à relever avec `--jobs` si tu as la RAM) et il est incrémental, donc une exécution
+interrompue peut simplement être relancée. mog lie un remill bâti depuis les sources en sous-répertoire (la branche GNU
+de `mog/CMakeLists.txt`, `-DREMILL_DIR=`), la forme que MogVMP utilise lui-même sous Linux.
+
 ## Commandes
 
 ```text

@@ -30,9 +30,30 @@ if(NOT linuxpe_POPULATED)
     FetchContent_Populate(linuxpe)
 endif()
 
+if(NOT MSVC)
+    # GCC and Clang do not macro-expand the operand of #pragma pack(...), unlike MSVC (which linux-pe targets), so
+    # `#pragma pack(push, COFF_STRUCT_PACKING)` is silently ignored and linux-pe's COFF structs keep their natural
+    # 4-byte alignment -- sizeof(symbol_t) becomes 20, not 18, and its static_asserts fail. Substitute the literal
+    # packing values (identical meaning) throughout the fetched headers; idempotent, runs at configure time.
+    file(GLOB_RECURSE _lpe_headers "${linuxpe_SOURCE_DIR}/includes/*")
+    foreach(_lpe_h ${_lpe_headers})
+        file(READ "${_lpe_h}" _lpe_c)
+        string(REPLACE "pack(push, COFF_STRUCT_PACKING)" "pack(push, 1)" _lpe_c "${_lpe_c}")
+        string(REPLACE "pack(push, WIN_STRUCT_PACKING)" "pack(push, 4)" _lpe_c "${_lpe_c}")
+        file(WRITE "${_lpe_h}" "${_lpe_c}")
+    endforeach()
+endif()
+
 if(CMAKE_SIZEOF_VOID_P EQUAL 4 AND MSVC)
     # x86: keep the frame pointers, so that NOVMP_TRACE=1 can walk the call stack of an error (src/vtil/novmp_cmd.cpp)
     add_compile_options(/Oy-)
+endif()
+
+if(NOT MSVC)
+    # GCC 15+ no longer pulls <cstdint> in transitively; keystone's bundled old LLVM (and other legacy third-party
+    # code) use intptr_t/uint*_t without including it. Force-include it for every C++ target built below (not C:
+    # <cstdint> is a C++ header, and capstone compiles as C).
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-include> $<$<COMPILE_LANGUAGE:CXX>:cstdint>)
 endif()
 
 set(VTIL_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -59,7 +80,7 @@ set(VMPFUSE_SOURCES
     ${NOVMP_SOURCES})
 
 if(NOT VMPFUSE_X86)
-    # ---- thresh (x64 only: its lifter, CFG walker and passes are written for long mode) ----
+    # ---- thresh (x64: its lifter, CFG walker and passes; PE/PDB readers use a small compat header off Windows) ----
     set(ZYDIS_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
     set(ZYDIS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
     set(ZYDIS_BUILD_DOXYGEN OFF CACHE BOOL "" FORCE)
@@ -99,11 +120,16 @@ if(VMPFUSE_X86)
     target_compile_options(vmpfuse-vtil PRIVATE /wd4731)
     target_link_options(vmpfuse-vtil PRIVATE /STACK:268435456)
 else()
+    # thresh (x64): its PE/PDB readers use <Windows.h> on Windows and a small compat header (pe/win_pe_compat.hpp)
+    # off it, so it builds with MSVC and with a GNU toolchain alike.
     target_include_directories(vmpfuse-vtil PRIVATE third_party/thresh/src)
     target_compile_definitions(vmpfuse-vtil PRIVATE VMPFUSE_THRESH=1)
     target_link_libraries(vmpfuse-vtil PRIVATE Zydis spdlog::spdlog_header_only raw_pdb)
-    # NoVmp's recursion is deep: 32 GB reserved (address space only), as NoVmp itself does
-    target_link_options(vmpfuse-vtil PRIVATE /STACK:34359738368)
+    if(MSVC)
+        # NoVmp's recursion is deep: 32 GB reserved at link time (address space only).
+        target_link_options(vmpfuse-vtil PRIVATE /STACK:34359738368)
+    endif()
+    # On a GNU toolchain the main-thread stack is governed by `ulimit -s` at run time (no link-time reserve).
 endif()
 
 # the native emulator's test (NoVmp's decryption blocks run natively)

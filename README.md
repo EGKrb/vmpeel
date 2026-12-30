@@ -60,6 +60,36 @@ Visual Studio 2022, CMake 3.24+, Ninja; MogVMP needs fathom-remill's LLVM 17 / r
 whose `opt` and `clang` the dynamic engine also uses (`%VMPFUSE_OPT%`, `%VMPFUSE_CLANG%`). The Python side runs in
 `.venv` (`unicorn`, `triton-library`; `pefile`, `capstone` for the optional vmp-lazy-unpack).
 
+### Building on Linux
+
+vmp-fusion also builds and runs on a 64-bit GNU/Linux toolchain (developed with GCC 14, tested under WSL / Ubuntu).
+
+The Python engine and `vmpfuse-vtil` — the `scan`, `novmp`, `vmenter`, `dump`, `peel`, `thresh` and `reduce`
+commands — build straight from the top-level `CMakeLists.txt`:
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target vmpfuse-vtil        # -> build/vmpfuse-vtil
+```
+
+Run the Python side in a virtualenv (`unicorn`, `triton-library`, `z3-solver`, `capstone`, `keystone-engine`); the
+native recursion in NoVmp and the engine wants `ulimit -s unlimited`. (`thresh`/`reduce` reduce a routine to the same
+structure as on Windows; the final optimizer pass may leave a handful of instructions more or fewer, an iteration
+-order difference, not a correctness one.)
+
+`mog` is built on its own, because it links remill and LLVM 17, which are built from source first:
+
+```sh
+scripts/build-mog-linux.sh           # builds LLVM 17 + remill (hours, ~25-40 GB) then -> dist/vmpfuse-mog
+scripts/build-mog-linux.sh --help    # --jobs, --work, --remill, --deps-only, --mog-only, --rebuild-deps
+```
+
+It needs `gcc-14`/`g++-14` (GCC 15 does not build LLVM 17), CMake, Ninja, git and xz. The dependency superbuild is
+the long, once-only part; the LLVM build is memory-hungry, so the script keeps to two parallel jobs by default (raise
+with `--jobs` if you have the RAM) and is incremental, so a run that is killed can simply be run again. mog links a
+remill built from source as a subdirectory (`mog/CMakeLists.txt`'s GNU branch, `-DREMILL_DIR=`), the shape MogVMP
+itself uses on Linux.
+
 ## Commands
 
 ```text

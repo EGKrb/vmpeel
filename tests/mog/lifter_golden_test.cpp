@@ -11,7 +11,12 @@
 //              vmpfuse-mog.exe, maps the VM entry and reports in JSON; its report must say ok (not partial).
 #include <gtest/gtest.h>
 
-#include <process.h>
+#ifdef _WIN32
+#include <process.h>  // _getpid
+#else
+#include <unistd.h>  // getpid
+#define _getpid getpid
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -123,8 +128,16 @@ static fs::path TestTempDir()
     return dir;
 }
 
-// cmd.exe strips the outer quotes of a command line that starts with one: wrap the whole line once more
-static int RunCommand(const std::string &cmd) { return std::system(("\"" + cmd + "\"").c_str()); }
+static int RunCommand(const std::string &cmd)
+{
+#ifdef _WIN32
+    // cmd.exe strips the outer quotes of a command line that starts with one: wrap the whole line once more
+    return std::system(("\"" + cmd + "\"").c_str());
+#else
+    // /bin/sh takes the command as is; wrapping it in quotes would make the whole line one program name
+    return std::system(cmd.c_str());
+#endif
+}
 
 static uint32_t ImageBaseOf(const fs::path &exe)
 {

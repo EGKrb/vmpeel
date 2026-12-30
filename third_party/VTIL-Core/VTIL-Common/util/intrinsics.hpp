@@ -54,6 +54,9 @@
 
 #include <cstdio>
 #include <cstdlib>
+// C++23's <utility> declares std::unreachable(); include it before VTIL's unreachable() macro is defined so the
+// declaration is already in place (and its include guard blocks any later re-declaration the macro would corrupt).
+#include <utility>
 
 #ifdef _MSC_VER
     #include <intrin.h>

@@ -8,7 +8,9 @@
 // DLL, found by name in its PDB. Here the function is given by RVA or VA (its bounds come from .pdata, else
 // 0x200 bytes, the size thresh gives the handlers it discovers) or still by PDB name; the pass pipeline is the one
 // of that main.cpp, with a bound on the iterations.
+#ifdef _WIN32
 #include <Windows.h>
+#endif
 #include <algorithm>
 #include <cstdio>
 #include <fstream>

@@ -17,8 +17,10 @@
 // License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any
 // later version.
 #define _CRT_SECURE_NO_WARNINGS
+#ifdef _WIN32
 #include <windows.h>
 #include <intrin.h>
+#endif
 #include <fstream>
 #include <tuple>
 #include <vector>
@@ -72,7 +74,9 @@ namespace vmpfuse
 		vtil::logger::error_hook = [ ] ( const std::string& message )
 		{
 			log<CON_RED>( "[*] Unexpected error: %s\n", message );
-			// NOVMP_TRACE=1: the call stack, as rvas of this executable (vmpfuse-vtil*.map names them)
+			// NOVMP_TRACE=1: the call stack, as rvas of this executable (vmpfuse-vtil*.map names them). Windows only;
+			// a GNU/Linux build omits it (use a debugger or backtrace(3) there).
+#ifdef _WIN32
 			if ( std::getenv( "NOVMP_TRACE" ) )
 			{
 				void* frames[ 32 ];
@@ -82,6 +86,7 @@ namespace vmpfuse
 				for ( USHORT k = 0; k < n; k++ ) std::printf( " %llx", ( unsigned long long ) ( ( uintptr_t ) frames[ k ] - base ) );
 				std::printf( "\n" );
 			}
+#endif
 			throw std::runtime_error( message );
 		};
 		log<CON_RED>( "NoVmp  Copyright (C) 2020 Can Boluk - no warranty, free software under the GNU GPL v3.\n" );
@@ -175,10 +180,10 @@ namespace vmpfuse
 			}
 		}
 		std::filesystem::create_directories( working_directory );
-#if defined( _M_IX86 )
+#ifndef VMPFUSE_THRESH
 		if ( reduce )
 		{
-			warning( "-reduce: thresh's passes are x64 only, ignored.\n" );
+			warning( "-reduce: this build has no thresh (x64 + MSVC only), ignored.\n" );
 			reduce = false;
 		}
 #endif
@@ -269,7 +274,7 @@ namespace vmpfuse
 			res.optimized = ( working_directory / vtil::format::str( "%p.optimized.vtil", vr->jmp_rva ) ).string();
 			vtil::save_routine( rtn, res.optimized );
 
-#if !defined( _M_IX86 )
+#ifdef VMPFUSE_THRESH
 			if ( reduce )
 			{
 				// vmp-fusion: thresh's passes on a copy, the optimized routine stays as NoVmp made it

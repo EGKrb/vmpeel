@@ -1,6 +1,8 @@
 #include "pe.hpp"
+#ifdef _WIN32
 #include <processthreadsapi.h>
 #include <winuser.h>
+#endif
 
 // NOTE: Turn this into a factory method, it could fail.
 Pe::Pe(std::vector<std::uint8_t> &bytes, const std::string &name)

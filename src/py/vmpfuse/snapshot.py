@@ -142,6 +142,14 @@ def take(exe, args=(), wait_ms=2000, out=None, dialog_timeout=300):
             image[off:off + r["size"]] = r["data"][:max(0, size_of_image - off)]
     meta = {"exe": os.path.abspath(exe), "args": list(args), "pe64": pe64, "image_base": base,
             "size_of_image": size_of_image, "regions": []}
+    # Record this machine's CPUID so the snapshot replays the same on any machine or OS (see emu.capture_cpuid_map).
+    try:
+        from .emu import capture_cpuid_map
+        cm = capture_cpuid_map()
+        if cm:
+            meta["cpuid_map"] = cm
+    except Exception:
+        pass
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for i, r in enumerate(regions):
             name = f"{i:04d}.bin"
