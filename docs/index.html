@@ -120,6 +120,7 @@ x86 image, base 0x400000, 6 section(s)
         <div class="card"><h3>Readable C output</h3><p>The devirtualized function is lowered to compilable C beside the LLVM IR — <code>vmp_mba</code> → <code>return arg1 + arg0;</code> — so the result reads as source without a downstream decompiler.</p></div>
         <div class="card"><h3>Unpacker</h3><p>The protector's loader runs in an emulated Windows process up to the program: OEP, dump, and every import VMProtect hid behind stubs, in seconds.</p></div>
         <div class="card"><h3>peel</h3><p>Identify, unpack, or take every layer off: .NET (ConfuserEx, Obfuscar), Java (flattening, ProGuard), PyInstaller (encrypted too), JavaScript, PowerShell, VBE...</p></div>
+        <div class="card"><h3>Hyperion (Byfron)</h3><p>Read from disk, nothing run: the EXE and DLL identified, the <code>.text</code> band dispatch map (bands, handler RVAs, the mutated tests' keys solved) and the SSE2 handler profiles.</p></div>
         <div class="card"><h3>In the debugger</h3><p>Part of <a href="https://github.com/EGKrb/Fathom">Fathom</a>: <code>vmpeel.scan</code>, <code>vmpeel.devirt</code>, <code>vmpeel.identify</code> and <code>vmpeel.peel</code> on the module being debugged, read from memory.</p></div>
         <div class="card"><h3>Checked against the real tools</h3><p>ConfuserEx 1.0, Obfuscar, javascript-obfuscator 5, ProGuard and PyInstaller built from source: every peeled program runs as the original.</p></div>
       </div>
@@ -151,7 +152,7 @@ dist\vmpfuse-vtil32.exe novmp protected32.exe -out vms</pre>
   <section id="engines">
     <div class="wrap">
       <h2>Engines</h2>
-      <p class="sub"><code>vmpfuse.py devirt</code> reads the family of each VM entry and sends it through the engines that handle it: 3.0 – 3.5 goes <code>novmp</code> → <code>mog</code> → <code>dyn</code>, 3.6 – 3.12 goes <code>dyn</code> → <code>mog</code>. A packed image is unpacked automatically first, so <code>devirt&nbsp;&lt;packed.exe&gt;</code> works directly.</p>
+      <p class="sub"><code>vmpfuse.py devirt</code> reads the family of each VM entry and sends it through the engines that handle it: 3.0 – 3.5 goes <code>novmp</code> → <code>mog</code> → <code>dyn</code>, 3.6 – 3.12 goes <code>dyn</code> → <code>mog</code>. A packed image is unpacked automatically first, so <code>devirt&nbsp;&lt;packed.exe&gt;</code> works directly; a Hyperion (Byfron) image takes the <code>hyperion</code> branch instead.</p>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Engine / tool</th><th>Kind</th><th>VMProtect</th><th>Arch</th><th>Output</th></tr></thead>
@@ -162,6 +163,7 @@ dist\vmpfuse-vtil32.exe novmp protected32.exe -out vms</pre>
             <tr><td><code>vmpfuse.py dyn</code></td><td>Unicorn + Triton</td><td>3.0 – 3.12</td><td>x86, x64</td><td>expression or control flow, LLVM IR + C</td></tr>
             <tr><td><code>vmpfuse.py unpack</code></td><td>emulated Windows loader</td><td>any</td><td>x86, x64</td><td>snapshot, unpacked PE with its imports</td></tr>
             <tr><td><code>vmpfuse.py peel</code></td><td>identify / unpack / auto</td><td>any</td><td>native, .NET, Java, Python, scripts</td><td>layers, evidence, clean files</td></tr>
+            <tr><td><code>vmpfuse.py hyperion</code></td><td>static, on-disk</td><td>— (Byfron)</td><td>x64</td><td>band dispatch map, handler profiles</td></tr>
           </tbody>
         </table>
       </div>
