@@ -74,8 +74,8 @@ cmake --build build --target vmpfuse-vtil        # -> build/vmpfuse-vtil
 
 Run the Python side in a virtualenv (`unicorn`, `triton-library`, `z3-solver`, `capstone`, `keystone-engine`); the
 native recursion in NoVmp and the engine wants `ulimit -s unlimited`. (`thresh`/`reduce` reduce a routine to the same
-structure as on Windows; the final optimizer pass may leave a handful of instructions more or fewer, an iteration
--order difference, not a correctness one.)
+structure as on Windows; the final optimizer pass may leave a handful of instructions more or fewer, an
+iteration-order difference, not a correctness one.)
 
 `mog` is built on its own, because it links remill and LLVM 17, which are built from source first:
 
